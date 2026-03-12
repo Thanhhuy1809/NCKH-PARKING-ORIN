@@ -1,0 +1,6 @@
+plate: 0Z-13-2026 14:36:18
+ocr_conf: 0.9057
+det_conf: 0.4225
+class: BSV
+tracker_id: 4
+timestamp: 2026-02-13T14:36:22.512414

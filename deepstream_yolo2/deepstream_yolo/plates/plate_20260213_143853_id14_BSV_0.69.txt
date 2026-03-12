@@ -1,0 +1,6 @@
+plate: Camera 01
+ocr_conf: 0.9648
+det_conf: 0.6910
+class: BSV
+tracker_id: 14
+timestamp: 2026-02-13T14:38:54.652218

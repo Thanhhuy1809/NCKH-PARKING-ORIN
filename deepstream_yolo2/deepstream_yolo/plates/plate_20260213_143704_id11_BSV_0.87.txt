@@ -1,0 +1,6 @@
+plate: amera 01
+ocr_conf: 0.9397
+det_conf: 0.8715
+class: BSV
+tracker_id: 11
+timestamp: 2026-02-13T14:37:05.097830

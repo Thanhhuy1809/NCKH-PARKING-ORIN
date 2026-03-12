@@ -1,0 +1,6 @@
+plate: 13-Z0Z6 Fri 1 6:45 Camera 01
+ocr_conf: 0.9209
+det_conf: 0.8820
+class: BSV
+tracker_id: 9
+timestamp: 2026-02-13T14:36:49.754454

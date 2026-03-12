@@ -1,0 +1,6 @@
+plate: 92-G1 109.21
+ocr_conf: 0.8676
+det_conf: 0.9310
+class: BSV
+tracker_id: 16
+timestamp: 2026-02-13T14:39:39.768731

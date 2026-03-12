@@ -1,0 +1,6 @@
+plate: 99-E1 222.68
+ocr_conf: 0.9927
+det_conf: 0.9305
+class: BSV
+tracker_id: 0
+timestamp: 2026-02-13T14:32:25.185747
