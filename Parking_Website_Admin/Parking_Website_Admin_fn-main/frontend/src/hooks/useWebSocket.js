@@ -160,6 +160,28 @@ export const useWebSocket = (onSessionUpdate, onPaymentReceived) => {
           onSessionUpdateRef.current(data);
         }
       });
+
+      // Reservation events (đặt chỗ từ app)
+      socketRef.current.on(WS_EVENTS.RESERVATION_CREATED, (data) => {
+        console.log("Reservation created:", data);
+        if (onSessionUpdateRef.current) {
+          onSessionUpdateRef.current(data);
+        }
+      });
+
+      socketRef.current.on(WS_EVENTS.RESERVATION_PAID, (data) => {
+        console.log("Reservation paid:", data);
+        if (onSessionUpdateRef.current) {
+          onSessionUpdateRef.current(data);
+        }
+      });
+
+      socketRef.current.on(WS_EVENTS.RESERVATION_SLOT_UPDATED, (data) => {
+        console.log("Reservation slot updated:", data);
+        if (onSessionUpdateRef.current) {
+          onSessionUpdateRef.current(data);
+        }
+      });
     } catch (err) {
       console.error("WebSocket connection error:", err);
       setError(err.message);

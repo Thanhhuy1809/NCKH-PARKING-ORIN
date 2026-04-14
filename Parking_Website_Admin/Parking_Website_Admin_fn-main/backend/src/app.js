@@ -13,6 +13,7 @@ const aiRoutes = require("./routes/ai.routes");
 const paymentRoutes = require("./routes/payment.routes");
 const webhookRoutes = require("./routes/webhook.routes");
 const adminRoutes = require("./routes/admin.routes");
+const authRoutes = require("./routes/auth.routes");
 const reportRoutes = require("./routes/report.routes");
 
 const app = express();
@@ -21,8 +22,8 @@ const app = express();
 
 // Parse JSON trước - PHẢI đứng trước mọi middleware khác đọc body
 app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
 // [DEBUG] Log webhook/external requests - đứng SAU express.json() để đọc req.body
 app.use((req, res, next) => {
@@ -62,6 +63,9 @@ app.get("/api/health", (req, res) => {
 
 // Admin routes - /api/admin/*
 app.use("/api/admin", adminRoutes);
+
+// Mobile user auth routes - /api/auth/*
+app.use("/api/auth", authRoutes);
 
 // Parking routes - /api/parking/*
 app.use("/api/parking", parkingSessionRoutes);

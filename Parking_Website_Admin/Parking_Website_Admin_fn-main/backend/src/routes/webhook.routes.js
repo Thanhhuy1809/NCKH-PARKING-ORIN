@@ -74,23 +74,45 @@ router.post("/sepay", verifySePayApiKey, async (req, res) => {
       `📋 [Webhook] Result: success=${result.success} | msg=${result.message}`,
     );
 
-    if (result.success) {
-      // Emit Socket.IO → Frontend tự động cập nhật modal thành "ĐÃ THANH TOÁN"
+    if (result.success && !result.duplicate) {
       const io = req.app.get("io");
       if (io) {
-        const payload = {
-          payment_code: result.payment.payment_code,
-          amount: result.payment.amount,
-          session_id: result.payment.session_id,
-          transaction_id: result.payment.transaction_id,
-          paid_at: result.payment.paid_at,
-          gateway: webhookData.gateway,
-          reference_code: webhookData.referenceCode,
-        };
-        io.emit("payment:success", payload);
-        console.log(
-          `📡 [Webhook] Emitted payment:success → session #${result.payment.session_id}`,
-        );
+        // Reservation payment → show booking on web only after paid
+        if (result.paymentType === "reservation") {
+          const r = result.reservation;
+          const payload = {
+            reservation_id: result.payment.reservation_id,
+            booking_code: r?.booking_code,
+            license_plate: r?.license_plate,
+            zone: r?.zone,
+            spot_number: r?.spot_number,
+            payment_code: result.payment.payment_code,
+            amount: result.payment.amount,
+            transaction_id: result.payment.transaction_id,
+            paid_at: result.payment.paid_at,
+            gateway: webhookData.gateway,
+            reference_code: webhookData.referenceCode,
+          };
+          io.emit("reservation:paid", payload);
+          console.log(
+            `📡 [Webhook] Emitted reservation:paid → reservation #${payload.reservation_id}`,
+          );
+        } else {
+          // Session payment → Frontend tự động cập nhật modal thành "ĐÃ THANH TOÁN"
+          const payload = {
+            payment_code: result.payment.payment_code,
+            amount: result.payment.amount,
+            session_id: result.payment.session_id,
+            transaction_id: result.payment.transaction_id,
+            paid_at: result.payment.paid_at,
+            gateway: webhookData.gateway,
+            reference_code: webhookData.referenceCode,
+          };
+          io.emit("payment:success", payload);
+          console.log(
+            `📡 [Webhook] Emitted payment:success → session #${result.payment.session_id}`,
+          );
+        }
       }
     }
 

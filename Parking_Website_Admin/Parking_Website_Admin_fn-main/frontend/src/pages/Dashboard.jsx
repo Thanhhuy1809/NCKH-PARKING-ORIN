@@ -4,6 +4,7 @@ import { useWebSocket } from "@/hooks/useWebSocket";
 import StatCard from "@/components/dashboard/StatCard";
 import RevenueChart from "@/components/dashboard/RevenueChart";
 import Loading from "@/components/common/Loading";
+import reservationService from "@/services/reservationService";
 import { formatCurrency, getRelativeTime } from "@/utils/formatters";
 import { PARKING_STATUS } from "@/utils/constants";
 
@@ -17,6 +18,16 @@ const Dashboard = () => {
     values: [],
   });
 
+  const [reservations, setReservations] = useState([]);
+  const [isReservationsLoading, setIsReservationsLoading] = useState(false);
+  const [reservationsError, setReservationsError] = useState(null);
+  const [slotOverview, setSlotOverview] = useState(null);
+  const [slotCapacityInput, setSlotCapacityInput] = useState("");
+  const [isSlotLoading, setIsSlotLoading] = useState(false);
+  const [isSlotSaving, setIsSlotSaving] = useState(false);
+  const [slotError, setSlotError] = useState(null);
+  const [slotSuccess, setSlotSuccess] = useState(null);
+
   // WebSocket for real-time updates
   useWebSocket(
     (data) => {
@@ -27,15 +38,88 @@ const Dashboard = () => {
         if (handleAIEvent) {
           handleAIEvent(data);
         }
-      } else {
-        refreshData();
       }
+
+      // Keep both sessions + reservations fresh
+      refreshData();
+      loadReservations();
+      loadSlotOverview();
     },
     (data) => {
       console.log("Dashboard received payment:", data);
       refreshData();
+      loadReservations();
+      loadSlotOverview();
     },
   );
+
+  const loadReservations = async () => {
+    setIsReservationsLoading(true);
+    setReservationsError(null);
+
+    const result = await reservationService.getActiveReservations();
+    if (result.success) {
+      setReservations(Array.isArray(result.data) ? result.data : []);
+      if (result.slotOverview) {
+        setSlotOverview(result.slotOverview);
+        setSlotCapacityInput(String(result.slotOverview.total_slots ?? ""));
+      }
+    } else {
+      setReservationsError(result.message || "Không thể tải danh sách đặt chỗ");
+    }
+
+    setIsReservationsLoading(false);
+  };
+
+  const loadSlotOverview = async () => {
+    setIsSlotLoading(true);
+    setSlotError(null);
+
+    const result = await reservationService.getSlotOverview();
+    if (result.success && result.data) {
+      setSlotOverview(result.data);
+      setSlotCapacityInput(String(result.data.total_slots ?? ""));
+    } else {
+      setSlotError(result.message || "Không tải được thông tin sức chứa bãi");
+    }
+
+    setIsSlotLoading(false);
+  };
+
+  const handleUpdateSlotCapacity = async () => {
+    if (isSlotSaving) return;
+
+    const nextTotal = Number.parseInt(slotCapacityInput, 10);
+    if (!Number.isInteger(nextTotal) || nextTotal <= 0) {
+      setSlotError("Tổng slot phải là số nguyên lớn hơn 0");
+      setSlotSuccess(null);
+      return;
+    }
+
+    setIsSlotSaving(true);
+    setSlotError(null);
+    setSlotSuccess(null);
+
+    const result = await reservationService.updateSlotCapacity(nextTotal);
+    if (result.success) {
+      if (result.data) {
+        setSlotOverview(result.data);
+        setSlotCapacityInput(String(result.data.total_slots ?? nextTotal));
+      }
+      setSlotSuccess(result.message || "Đã cập nhật tổng slot");
+      loadReservations();
+    } else {
+      setSlotError(result.message || "Không thể cập nhật tổng slot");
+    }
+
+    setIsSlotSaving(false);
+  };
+
+  useEffect(() => {
+    loadReservations();
+    loadSlotOverview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Update recent activity
   useEffect(() => {
@@ -118,6 +202,19 @@ const Dashboard = () => {
     return <Loading fullScreen message="Đang tải dữ liệu..." />;
   }
 
+  const toNumberOrNull = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const slotTotal = toNumberOrNull(slotOverview?.total_slots);
+  const slotInParking = toNumberOrNull(slotOverview?.in_parking_count);
+  const slotReserved = toNumberOrNull(slotOverview?.reserved_count);
+  const slotOccupiedTotal = toNumberOrNull(slotOverview?.occupied_total);
+  const slotAvailable = toNumberOrNull(slotOverview?.available_slots);
+
+  const displayMetric = (value) => (value == null ? "--" : value);
+
   return (
     <div className="space-y-6">
       {/* Stats Cards */}
@@ -154,6 +251,193 @@ const Dashboard = () => {
         type="bar"
         title="Doanh thu 7 ngày gần đây"
       />
+
+      {/* Slot management */}
+      <div className="glass-card rounded-2xl p-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h3 className="text-lg font-semibold text-slate-900">
+              Quản lý sức chứa bãi (slot)
+            </h3>
+            <p className="text-sm text-slate-600 mt-1">
+              Hiển thị riêng xe đang ở bãi và xe đã giữ chỗ. Khi xe giữ chỗ vào
+              bãi, hệ thống tự chuyển từ giữ chỗ sang đang ở bãi.
+            </p>
+          </div>
+
+          <div className="flex gap-2 items-center">
+            <input
+              type="number"
+              min="1"
+              value={slotCapacityInput}
+              onChange={(e) => setSlotCapacityInput(e.target.value)}
+              className="w-32 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Tổng slot"
+            />
+            <button
+              type="button"
+              onClick={handleUpdateSlotCapacity}
+              disabled={isSlotSaving}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isSlotSaving ? "Đang lưu..." : "Lưu slot"}
+            </button>
+          </div>
+        </div>
+
+        {slotError ? (
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700 text-sm">
+            {slotError}
+          </div>
+        ) : null}
+
+        {slotSuccess ? (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-700 text-sm">
+            {slotSuccess}
+          </div>
+        ) : null}
+
+        {isSlotLoading ? (
+          <div className="mt-4 text-sm text-slate-500">
+            Đang tải sức chứa...
+          </div>
+        ) : slotOverview ? (
+          <>
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mt-4">
+              <div className="rounded-xl bg-slate-100 p-3">
+                <p className="text-xs text-slate-600">Tổng slot</p>
+                <p className="text-xl font-bold text-slate-900">
+                  {displayMetric(slotTotal)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-indigo-50 p-3">
+                <p className="text-xs text-indigo-600">Xe đang ở bãi</p>
+                <p className="text-xl font-bold text-indigo-700">
+                  {displayMetric(slotInParking)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-blue-50 p-3">
+                <p className="text-xs text-blue-600">Đã giữ chỗ</p>
+                <p className="text-xl font-bold text-blue-700">
+                  {displayMetric(slotReserved)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-violet-50 p-3">
+                <p className="text-xs text-violet-600">Đang chiếm slot</p>
+                <p className="text-xl font-bold text-violet-700">
+                  {displayMetric(slotOccupiedTotal)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-emerald-50 p-3">
+                <p className="text-xs text-emerald-600">Còn trống</p>
+                <p className="text-xl font-bold text-emerald-700">
+                  {displayMetric(slotAvailable)}
+                </p>
+              </div>
+            </div>
+
+            <div
+              className={`mt-3 rounded-xl px-4 py-3 text-sm font-semibold ${slotOverview.is_full ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}
+            >
+              Trạng thái bãi: {slotOverview.is_full ? "ĐẦY" : "CÒN CHỖ"}
+            </div>
+
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                <span>Tỷ lệ lấp đầy</span>
+                <span>{slotOverview.occupancy_rate}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-200 overflow-hidden">
+                <div
+                  className={`h-full ${slotOverview.is_full ? "bg-red-500" : "bg-blue-600"}`}
+                  style={{
+                    width: `${Math.min(slotOverview.occupancy_rate, 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      {/* App Reservations */}
+      <div className="glass-card rounded-2xl overflow-hidden">
+        <div className="p-6 border-b border-slate-200">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-semibold text-slate-900">
+                Đặt chỗ thành công (App)
+              </h3>
+              <p className="text-sm text-slate-600 mt-1">
+                Chỉ hiển thị sau khi app thanh toán QR thành công.
+              </p>
+            </div>
+            <div className="text-sm text-slate-600">
+              Tổng: <span className="font-semibold">{reservations.length}</span>
+            </div>
+          </div>
+
+          {reservationsError ? (
+            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700">
+              {reservationsError}
+            </div>
+          ) : null}
+        </div>
+
+        {isReservationsLoading ? (
+          <Loading message="Đang tải đặt chỗ..." />
+        ) : reservations.length === 0 ? (
+          <div className="empty-state py-10">
+            <div className="text-6xl mb-4 text-slate-300">—</div>
+            <p className="text-slate-500">Chưa có đặt chỗ nào</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-slate-100 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase">
+                    Chỗ đặt
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase">
+                    Biển số
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase">
+                    Giờ đến
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-slate-700 uppercase">
+                    Trạng thái
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {reservations.map((r) => (
+                  <tr key={r.id} className="table-row-hover">
+                    <td className="px-4 py-3 font-semibold text-slate-900">
+                      {r.zone && r.spot_number
+                        ? `Ô ${r.spot_number} - Khu ${r.zone}`
+                        : r.spot_number || "--"}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {r.license_plate || "--"}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {r.arrival_time
+                        ? new Date(r.arrival_time).toLocaleString("vi-VN")
+                        : "--"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="status-badge status-badge-parking">
+                        {r.status || "upcoming"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* Recent Activity */}
       <div className="glass-card rounded-2xl p-6">

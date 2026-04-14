@@ -17,6 +17,11 @@ module.exports = {
     return `PARKING${sessionId}`;
   },
 
+  // Generate unique reservation payment code
+  generateReservationPaymentCode: (reservationId) => {
+    return `RESV${reservationId}`;
+  },
+
   // QR code settings
   qrCodeSize: 400,
 };

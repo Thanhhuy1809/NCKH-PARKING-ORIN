@@ -1,11 +1,410 @@
 const jwt = require("jsonwebtoken");
-const Admin = require("../models/Admin");
+const bcrypt = require("bcrypt");
+const { Op } = require("sequelize");
+const Admin = require("../models/Admin.model");
+const User = require("../models/User.model");
+const UserVehicle = require("../models/UserVehicle.model");
+const ParkingReservation = require("../models/ParkingReservation.model");
+const ReservationPayment = require("../models/ReservationPayment.model");
+const ParkingSession = require("../models/ParkingSession.model");
+const Payment = require("../models/Payment");
 const { successResponse, errorResponse } = require("../utils/response");
 
 const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-this";
 const JWT_EXPIRES_IN = "30d";
 
 class AdminController {
+  // Danh sách user đăng ký từ mobile app
+  static async listMobileUsers(req, res, next) {
+    try {
+      const users = await User.findAll({
+        attributes: ["id", "phone", "full_name", "email", "created_at"],
+        order: [
+          ["created_at", "DESC"],
+          ["id", "DESC"],
+        ],
+      });
+
+      const userIds = users.map((u) => u.id);
+      if (!userIds.length) {
+        return successResponse(res, { users: [] });
+      }
+
+      const vehicles = await UserVehicle.findAll({
+        where: { user_id: { [Op.in]: userIds } },
+        attributes: ["user_id", "license_plate"],
+      });
+
+      const platesByUser = new Map();
+      for (const v of vehicles) {
+        const userId = Number(v.user_id);
+        if (!platesByUser.has(userId)) platesByUser.set(userId, new Set());
+        platesByUser.get(userId).add(v.license_plate);
+      }
+
+      const allPlates = Array.from(
+        new Set(
+          Array.from(platesByUser.values()).flatMap((set) => Array.from(set)),
+        ),
+      );
+
+      let reservations = [];
+      if (allPlates.length) {
+        reservations = await ParkingReservation.findAll({
+          where: { license_plate: { [Op.in]: allPlates } },
+          attributes: ["id", "license_plate"],
+        });
+      }
+
+      const reservationCountByPlate = new Map();
+      for (const r of reservations) {
+        const plate = (r.license_plate || "").toString();
+        reservationCountByPlate.set(
+          plate,
+          (reservationCountByPlate.get(plate) || 0) + 1,
+        );
+      }
+
+      const mapped = users.map((u) => {
+        const uid = Number(u.id);
+        const plateSet = platesByUser.get(uid) || new Set();
+        const plateList = Array.from(plateSet);
+        const reservationCount = plateList.reduce(
+          (sum, p) => sum + (reservationCountByPlate.get(p) || 0),
+          0,
+        );
+
+        return {
+          id: u.id,
+          phone: u.phone,
+          full_name: u.full_name,
+          email: u.email,
+          created_at: u.created_at,
+          license_plates: plateList,
+          vehicle_count: plateList.length,
+          reservation_count: reservationCount,
+        };
+      });
+
+      return successResponse(res, { users: mapped });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // Chi tiết user mobile app + lịch sử đặt chỗ/thanh toán
+  static async getMobileUserDetail(req, res, next) {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return errorResponse(res, "ID user không hợp lệ", 400);
+      }
+
+      const user = await User.findOne({
+        where: { id },
+        attributes: ["id", "phone", "full_name", "email", "created_at"],
+      });
+
+      if (!user) {
+        return errorResponse(res, "Không tìm thấy user", 404);
+      }
+
+      const vehicles = await UserVehicle.findAll({
+        where: { user_id: id },
+        attributes: [
+          "id",
+          "license_plate",
+          "vehicle_type",
+          "is_default",
+          "created_at",
+        ],
+        order: [
+          ["is_default", "DESC"],
+          ["created_at", "DESC"],
+          ["id", "DESC"],
+        ],
+      });
+
+      const plates = vehicles.map((v) => v.license_plate).filter(Boolean);
+
+      let reservations = [];
+      let sessions = [];
+      if (plates.length) {
+        reservations = await ParkingReservation.findAll({
+          where: {
+            [Op.or]: [
+              { created_by: id },
+              { license_plate: { [Op.in]: plates } },
+            ],
+          },
+          attributes: [
+            "id",
+            "booking_code",
+            "license_plate",
+            "spot_number",
+            "zone",
+            "arrival_time",
+            "duration_hours",
+            "estimated_fee",
+            "status",
+            "created_at",
+          ],
+          order: [
+            ["created_at", "DESC"],
+            ["id", "DESC"],
+          ],
+          limit: 500,
+        });
+
+        sessions = await ParkingSession.findAll({
+          where: { license_plate: { [Op.in]: plates } },
+          attributes: [
+            "id",
+            "license_plate",
+            "vehicle_type",
+            "status",
+            "payment_status",
+            "amount",
+            "time_in",
+            "time_out",
+          ],
+          order: [
+            ["time_in", "DESC"],
+            ["id", "DESC"],
+          ],
+          limit: 500,
+        });
+      }
+
+      const reservationIds = reservations.map((r) => r.id);
+      const sessionIds = sessions.map((s) => s.id);
+
+      let reservationPayments = [];
+      let sessionPayments = [];
+      if (reservationIds.length) {
+        reservationPayments = await ReservationPayment.findAll({
+          where: { reservation_id: { [Op.in]: reservationIds } },
+          attributes: [
+            "id",
+            "reservation_id",
+            "payment_code",
+            "amount",
+            "status",
+            "transaction_id",
+            "paid_at",
+            "created_at",
+          ],
+          order: [
+            ["created_at", "DESC"],
+            ["id", "DESC"],
+          ],
+        });
+      }
+
+      if (sessionIds.length) {
+        sessionPayments = await Payment.findAll({
+          where: { session_id: { [Op.in]: sessionIds } },
+          attributes: [
+            "id",
+            "session_id",
+            "payment_code",
+            "amount",
+            "status",
+            "transaction_id",
+            "paid_at",
+            "created_at",
+          ],
+          order: [
+            ["created_at", "DESC"],
+            ["id", "DESC"],
+          ],
+        });
+      }
+
+      const latestReservationPaymentByReservationId = new Map();
+      for (const p of reservationPayments) {
+        const key = Number(p.reservation_id);
+        if (!latestReservationPaymentByReservationId.has(key)) {
+          latestReservationPaymentByReservationId.set(key, p);
+        }
+      }
+
+      const latestSessionPaymentBySessionId = new Map();
+      for (const p of sessionPayments) {
+        const key = Number(p.session_id);
+        if (!latestSessionPaymentBySessionId.has(key)) {
+          latestSessionPaymentBySessionId.set(key, p);
+        }
+      }
+
+      const reservationHistory = reservations.map((r) => {
+        const payment = latestReservationPaymentByReservationId.get(
+          Number(r.id),
+        );
+        return {
+          id: r.id,
+          booking_code: r.booking_code,
+          license_plate: r.license_plate,
+          spot_number: r.spot_number,
+          zone: r.zone,
+          arrival_time: r.arrival_time,
+          duration_hours: r.duration_hours,
+          estimated_fee: r.estimated_fee,
+          reservation_status: r.status,
+          created_at: r.created_at,
+          payment: payment
+            ? {
+                id: payment.id,
+                payment_code: payment.payment_code,
+                amount: payment.amount,
+                status: payment.status,
+                transaction_id: payment.transaction_id,
+                paid_at: payment.paid_at,
+                created_at: payment.created_at,
+              }
+            : null,
+        };
+      });
+
+      const sessionHistory = sessions.map((s) => {
+        const payment = latestSessionPaymentBySessionId.get(Number(s.id));
+        return {
+          id: s.id,
+          license_plate: s.license_plate,
+          vehicle_type: s.vehicle_type,
+          session_status: s.status,
+          payment_status: s.payment_status,
+          amount: s.amount,
+          time_in: s.time_in,
+          time_out: s.time_out,
+          payment: payment
+            ? {
+                id: payment.id,
+                payment_code: payment.payment_code,
+                amount: payment.amount,
+                status: payment.status,
+                transaction_id: payment.transaction_id,
+                paid_at: payment.paid_at,
+                created_at: payment.created_at,
+              }
+            : null,
+        };
+      });
+
+      return successResponse(res, {
+        user: {
+          id: user.id,
+          phone: user.phone,
+          full_name: user.full_name,
+          email: user.email,
+          created_at: user.created_at,
+        },
+        vehicles: vehicles.map((v) => ({
+          id: v.id,
+          license_plate: v.license_plate,
+          vehicle_type: v.vehicle_type,
+          is_default: Boolean(v.is_default),
+          created_at: v.created_at,
+        })),
+        reservation_history: reservationHistory,
+        session_history: sessionHistory,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // Danh sách tài khoản đã đăng ký
+  static async listAccounts(req, res, next) {
+    try {
+      const accounts = await Admin.findAll({
+        attributes: [
+          "id",
+          "username",
+          "full_name",
+          "email",
+          "role",
+          "created_at",
+        ],
+        order: [
+          ["created_at", "DESC"],
+          ["id", "DESC"],
+        ],
+      });
+
+      return successResponse(res, {
+        accounts,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // Đăng ký tài khoản (phục vụ mobile app)
+  static async register(req, res, next) {
+    try {
+      const { username, password, full_name, fullName, email, role } = req.body;
+
+      const normalizedUsername = username?.toString().trim();
+      const displayName = (full_name || fullName || "").toString().trim();
+      const plainPassword = password?.toString() || "";
+
+      if (!normalizedUsername || !plainPassword) {
+        return errorResponse(
+          res,
+          "Vui lòng nhập tên đăng nhập và mật khẩu",
+          400,
+        );
+      }
+
+      if (!displayName) {
+        return errorResponse(res, "Vui lòng nhập họ và tên", 400);
+      }
+
+      if (plainPassword.length < 6) {
+        return errorResponse(res, "Mật khẩu phải có ít nhất 6 ký tự", 400);
+      }
+
+      const existing = await Admin.findByUsername(normalizedUsername);
+      if (existing) {
+        return errorResponse(res, "Tài khoản đã tồn tại", 409);
+      }
+
+      const allowedRoles = new Set(["admin", "manager", "staff"]);
+      const safeRole = allowedRoles.has(role) ? role : undefined;
+
+      const hashedPassword = await bcrypt.hash(plainPassword, 10);
+      const created = await Admin.create({
+        username: normalizedUsername,
+        password: hashedPassword,
+        full_name: displayName,
+        email: email ? email.toString().trim() : null,
+        ...(safeRole ? { role: safeRole } : {}),
+      });
+
+      return successResponse(
+        res,
+        {
+          message: "Đăng ký thành công",
+          user: {
+            id: created.id,
+            username: created.username,
+            fullName: created.full_name,
+            email: created.email,
+            role: created.role || "admin",
+          },
+        },
+        201,
+      );
+    } catch (error) {
+      // Friendly message on unique constraint
+      if (error?.name === "SequelizeUniqueConstraintError") {
+        return errorResponse(res, "Tài khoản đã tồn tại", 409);
+      }
+      next(error);
+    }
+  }
+
   // Đăng nhập admin
   static async login(req, res, next) {
     try {
@@ -48,7 +447,7 @@ class AdminController {
         {
           adminId: admin.id,
           username: admin.username,
-          role: "admin",
+          role: admin.role || "admin",
         },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRES_IN },
@@ -62,7 +461,7 @@ class AdminController {
           username: admin.username,
           fullName: admin.full_name,
           email: admin.email,
-          role: "admin",
+          role: admin.role || "admin",
         },
       });
     } catch (error) {

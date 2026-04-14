@@ -2,8 +2,11 @@
   "name": "parking_website_admin",
   "version": "1.0.0",
   "description": "Hệ thống Web Admin được thiết kế làm **trung tâm nghiệp vụ duy nhất** cho bãi đỗ xe không barrier, chịu trách nhiệm quản lý toàn bộ vòng đời gửi xe từ lúc xe đi vào, trong thời gian đỗ, cho đến khi xe rời bãi và hoàn tất (hoặc không hoàn tất) thanh toán. Hệ thống **không phụ thuộc vào barrier vật lý**, không yêu cầu khách phải thao tác trên mobile app, và vận hành dựa hoàn toàn trên dữ liệu nhận diện từ AI kết hợp với quy trình nghiệp vụ chặt chẽ ở backend.",
-  "main": "index.js",
+  "main": "backend/index.js",
   "scripts": {
+    "start": "node backend/index.js",
+    "dev": "nodemon backend/index.js",
+    "init": "node backend/src/utils/init-database.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
@@ -19,9 +22,11 @@
   },
   "homepage": "https://github.com/tvthien-ktmt/Parking_Website_Admin#readme",
   "dependencies": {
+    "bcrypt": "^5.1.0",
     "cors": "^2.8.6",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.1.5",
     "mysql2": "^3.16.2",
     "pg": "^8.17.2",

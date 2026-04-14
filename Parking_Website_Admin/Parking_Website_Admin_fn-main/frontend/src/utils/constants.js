@@ -135,6 +135,9 @@ export const WS_EVENTS = {
   PAYMENT_RECEIVED: "payment:received",
   PAYMENT_SUCCESS: "payment:success",
   DEBT_ADDED: "debt:added",
+  RESERVATION_CREATED: "reservation:created",
+  RESERVATION_PAID: "reservation:paid",
+  RESERVATION_SLOT_UPDATED: "reservation:slot-updated",
 };
 
 // Auto Refresh Intervals (milliseconds)

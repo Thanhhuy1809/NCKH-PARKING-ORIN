@@ -1,41 +1,66 @@
-import React, { useState } from "react";
-import { useParkingData } from "@/hooks/useParkingData";
+import React, { useCallback, useEffect, useState } from "react";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import PaymentHistory from "@/components/payment/PaymentHistory";
-import paymentService from "@/services/paymentService";
+import reportService from "@/services/reportService";
 import { exportInvoicePDF } from "@/utils/invoicePDF";
 import { STORAGE_KEYS } from "@/utils/constants";
 import { API_BASE_URL } from "@/utils/constants";
 
 const PaidParking = () => {
-  const { paidSessions, isLoading, refreshData } = useParkingData();
+  const [paidTransactions, setPaidTransactions] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
   const [selectedDate, setSelectedDate] = useState("");
   const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
+
+  const toLocalDate = (d) => {
+    const dt = new Date(d);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+  };
+
+  const today = toLocalDate(new Date());
+  const activeDate = selectedDate || today;
+
+  const loadPaidTransactions = useCallback(async () => {
+    setIsLoading(true);
+
+    const result = await reportService.getPaidTransactions(activeDate);
+    if (result.success) {
+      setPaidTransactions(Array.isArray(result.data) ? result.data : []);
+    } else {
+      setPaidTransactions([]);
+    }
+
+    setIsLoading(false);
+  }, [activeDate]);
+
+  useEffect(() => {
+    loadPaidTransactions();
+  }, [loadPaidTransactions]);
 
   // WebSocket for real-time updates
   useWebSocket(
     (data) => {
       console.log("PaidParking received update:", data);
-      refreshData();
+      loadPaidTransactions();
     },
     (data) => {
       console.log("PaidParking received payment:", data);
-      refreshData();
+      loadPaidTransactions();
     },
   );
 
   // Filter by today by default (dùng local date, không dùng UTC)
-  const toLocalDate = (d) => {
-    const dt = new Date(d);
-    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
-  };
-  const today = toLocalDate(new Date());
   const filteredSessions = selectedDate
-    ? paidSessions.filter(
-        (s) => s.time_out && toLocalDate(s.time_out) === selectedDate,
+    ? paidTransactions.filter(
+        (s) =>
+          (s.paid_at || s.time_out || s.time_in) &&
+          toLocalDate(s.paid_at || s.time_out || s.time_in) === selectedDate,
       )
-    : paidSessions.filter(
-        (s) => s.time_out && toLocalDate(s.time_out) === today,
+    : paidTransactions.filter(
+        (s) =>
+          (s.paid_at || s.time_out || s.time_in) &&
+          toLocalDate(s.paid_at || s.time_out || s.time_in) === today,
       );
 
   // Tổng doanh thu hiển thị
@@ -53,6 +78,7 @@ const PaidParking = () => {
   const handleExportExcel = async () => {
     try {
       setIsExporting(true);
+      setExportError(null);
       const date = selectedDate || today;
       const token = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
 
@@ -75,7 +101,19 @@ const PaidParking = () => {
 
       if (!response.ok) {
         const err = await response.json().catch(() => ({}));
+        const msg =
+          err?.message || `Xuất Excel thất bại (HTTP ${response.status})`;
+        setExportError(msg);
         console.error("Export Excel failed:", err);
+        return;
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        const payload = await response.json().catch(() => null);
+        const msg =
+          payload?.message || "Không nhận được file Excel hợp lệ từ máy chủ";
+        setExportError(msg);
         return;
       }
 
@@ -90,6 +128,7 @@ const PaidParking = () => {
       window.URL.revokeObjectURL(url);
     } catch (error) {
       console.error("Export Excel error:", error);
+      setExportError(error?.message || "Lỗi khi xuất Excel");
     } finally {
       setIsExporting(false);
     }
@@ -140,6 +179,12 @@ const PaidParking = () => {
             </button>
           </div>
         </div>
+
+        {exportError ? (
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700 text-sm">
+            {exportError}
+          </div>
+        ) : null}
       </div>
 
       {/* Payment History */}

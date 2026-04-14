@@ -41,6 +41,11 @@ except ImportError:
 # Config
 # ==============================================================================
 LABELS = ["BSD", "BSV"]
+DEFAULT_BACKEND_ENDPOINT = os.getenv(
+    "PARKING_BACKEND_URL",
+    "http://192.168.1.31:5000/api/ai/vehicle-entry",
+)
+DEFAULT_CAMERA_ID = os.getenv("CAMERA_ID", "CAM_ENTRY_01")
 OUTPUT_FOLDER = "plates"
 MIN_CONFIDENCE = 0.3
 MIN_BOX_W = 50
@@ -492,6 +497,12 @@ def main():
     parser = argparse.ArgumentParser(description="DeepStream Crop Biển Số")
     parser.add_argument("-c", "--config", default="deepstream_app_config.txt")
     parser.add_argument("--source", default=None, help="RTSP URI (override config)")
+    parser.add_argument(
+        "--backend",
+        default=DEFAULT_BACKEND_ENDPOINT,
+        help="Backend endpoint đầy đủ (ví dụ: http://192.168.1.31:5000/api/ai/vehicle-entry)",
+    )
+    parser.add_argument("--camera-id", default=DEFAULT_CAMERA_ID, help="Camera ID gửi lên backend")
     parser.add_argument("--no-display", action="store_true")
     parser.add_argument("--ocr", action="store_true", help="Thêm PaddleOCR đọc biển")
     parser.add_argument("--cpu-ocr", action="store_true", help="OCR trên CPU")

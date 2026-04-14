@@ -4,6 +4,7 @@ require("dotenv").config({
 });
 const { sequelize } = require("../config/database");
 const ParkingSession = require("../models/ParkingSession.model");
+const Admin = require("../models/Admin.model");
 
 async function initDatabase() {
   try {
@@ -13,9 +14,46 @@ async function initDatabase() {
     await sequelize.sync({ alter: true });
     console.log(" Database sync thành công");
 
+    // ========== Setup Admin Account ==========
+    console.log("\n Setting up admin account...");
+
+    // Xóa tất cả admin cũ
+    await Admin.destroy({ where: {} });
+    console.log("  Đã xóa admin cũ");
+
+    // Tạo test admin account
+    const bcrypt = require("bcrypt");
+    const testAdmins = [
+      {
+        username: "admin",
+        password: await bcrypt.hash("admin123", 10),
+        full_name: "Admin User",
+        email: "admin@parking.local",
+        role: "admin",
+        is_active: true,
+      },
+      {
+        username: "manager",
+        password: await bcrypt.hash("manager123", 10),
+        full_name: "Manager User",
+        email: "manager@parking.local",
+        role: "manager",
+        is_active: true,
+      },
+    ];
+
+    for (const adminData of testAdmins) {
+      await Admin.create(adminData);
+      console.log(`  ✓ Tạo admin: ${adminData.username}`);
+    }
+
+    console.log("\n 📝 Test Admin Accounts:");
+    console.log("   1. Username: admin | Password: admin123");
+    console.log("   2. Username: manager | Password: manager123");
+
     // Xóa dữ liệu cũ (optional)
     await ParkingSession.destroy({ where: {} });
-    console.log("  Dữ liệu cũ đã xóa");
+    console.log("\n  Dữ liệu parking sessions cũ đã xóa");
 
     // Thêm dữ liệu test
     const testSessions = [

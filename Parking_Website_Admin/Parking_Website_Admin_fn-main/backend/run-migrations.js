@@ -10,7 +10,7 @@ const fs = require("fs");
 const path = require("path");
 
 async function runMigrations() {
-  console.log("🚀 Bắt đầu chạy migrations...\n");
+  console.log(" Bắt đầu chạy migrations...\n");
 
   try {
     const connection = await mysql.createConnection({

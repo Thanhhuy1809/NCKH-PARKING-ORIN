@@ -8,8 +8,10 @@ import Sidebar from "@/components/common/Sidebar";
 import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
 import ActiveParking from "@/pages/ActiveParking";
+import ParkingOccupancy from "@/pages/ParkingOccupancy";
 import PaidParking from "@/pages/PaidParking";
 import DebtParking from "@/pages/DebtParking";
+import Accounts from "@/pages/Accounts";
 import NotFound from "@/pages/NotFound";
 
 const AppRoutes = () => {
@@ -51,8 +53,13 @@ const AppRoutes = () => {
                   <Routes>
                     <Route path="/dashboard" element={<Dashboard />} />
                     <Route path="/parking" element={<ActiveParking />} />
+                    <Route
+                      path="/parking-overview"
+                      element={<ParkingOccupancy />}
+                    />
                     <Route path="/paid" element={<PaidParking />} />
                     <Route path="/debt" element={<DebtParking />} />
+                    <Route path="/accounts" element={<Accounts />} />
                     <Route path="*" element={<NotFound />} />
                   </Routes>
                 </main>

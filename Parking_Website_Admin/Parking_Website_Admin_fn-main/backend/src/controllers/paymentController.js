@@ -3,6 +3,23 @@ const Payment = require("../models/Payment");
 const ParkingSession = require("../models/ParkingSession.model");
 const sepayConfig = require("../config/sepay");
 
+function emitPaymentAndSessionUpdate(req, session, payload = {}) {
+  const io = req.app.get("io");
+  if (!io || !session) return;
+
+  io.emit("payment:success", {
+    session_id: session.id,
+    amount: session.amount,
+    ...payload,
+  });
+
+  io.emit("session:updated", {
+    type: "PAYMENT_SUCCESS",
+    session: session.toJSON ? session.toJSON() : session,
+    ...payload,
+  });
+}
+
 // Tính phí gửi xe theo phút và loại xe
 function calculateParkingFee(minutes, vehicleType) {
   const prices = {
@@ -351,17 +368,12 @@ class PaymentController {
       }
 
       // Emit Socket.IO → frontend tự chuyển modal sang PAID
-      const io = req.app.get("io");
-      if (io) {
-        io.emit("payment:success", {
-          session_id: payment.session_id,
-          payment_code: payment.payment_code,
-          amount: payment.amount,
-          paid_at: payment.paid_at,
-          transaction_id: txId,
-          gateway: checkResult.transaction.bankCode,
-        });
-      }
+      emitPaymentAndSessionUpdate(req, session, {
+        payment_code: payment.payment_code,
+        paid_at: payment.paid_at,
+        transaction_id: txId,
+        gateway: checkResult.transaction.bankCode,
+      });
 
       return res.json({
         success: true,
@@ -419,13 +431,9 @@ class PaymentController {
         { where: { session_id, status: "pending" } },
       );
 
-      const io = req.app.get("io");
-      if (io)
-        io.emit("payment:success", {
-          session_id: session.id,
-          amount: session.amount,
-          type: "manual",
-        });
+      emitPaymentAndSessionUpdate(req, session, {
+        type: "manual",
+      });
 
       return res.json({
         success: true,
@@ -479,14 +487,9 @@ class PaymentController {
       await session.update(debtUpdate);
 
       // Emit WebSocket event
-      const io = req.app.get("io");
-      if (io) {
-        io.emit("payment:success", {
-          session_id: session.id,
-          amount: session.amount,
-          type: "collect_debt",
-        });
-      }
+      emitPaymentAndSessionUpdate(req, session, {
+        type: "collect_debt",
+      });
 
       return res.json({
         success: true,

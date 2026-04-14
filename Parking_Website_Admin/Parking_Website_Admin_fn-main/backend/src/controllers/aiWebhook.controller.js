@@ -1,7 +1,18 @@
 const ParkingSession = require("../models/ParkingSession.model");
+const ParkingReservation = require("../models/ParkingReservation.model");
 const { Op } = require("sequelize");
 const fs = require("fs");
 const path = require("path");
+
+function normalizePlate(input) {
+  return String(input || "")
+    .trim()
+    .toUpperCase();
+}
+
+function compactPlate(input) {
+  return normalizePlate(input).replace(/[^A-Z0-9]/g, "");
+}
 
 // ==============================================================================
 // Validate biển số VN — chạy trên backend, không tốn tài nguyên Jetson
@@ -21,8 +32,7 @@ const PLATE_BLACKLIST = new Set([
 
 function isValidPlate(text) {
   if (!text) return false;
-  const t = text.toUpperCase().trim();
-  const clean = t.replace(/[\s\-\.\(\)]/g, "");
+  const clean = compactPlate(text);
 
   // Blacklist
   for (const bw of PLATE_BLACKLIST) {
@@ -37,6 +47,80 @@ function isValidPlate(text) {
   // Chuỗi chữ cái liên tiếp > 3 → không phải biển (CAMER, LOGO...)
   if (/[A-Z]{4,}/.test(clean)) return false;
   return true;
+}
+
+async function findActiveSessionByPlate(plateInput) {
+  const target = compactPlate(plateInput);
+  if (!target) return null;
+
+  const activeSessions = await ParkingSession.findAll({
+    where: { status: "IN_PARKING" },
+    order: [["time_in", "DESC"]],
+  });
+
+  for (const row of activeSessions) {
+    if (compactPlate(row.license_plate) === target) {
+      return row;
+    }
+  }
+
+  return null;
+}
+
+async function findActiveReservationByPlate(plateInput) {
+  const target = compactPlate(plateInput);
+  if (!target) return null;
+
+  const activeReservations = await ParkingReservation.findAll({
+    where: {
+      status: "active",
+    },
+    order: [
+      ["arrival_time", "ASC"],
+      ["created_at", "ASC"],
+      ["id", "ASC"],
+    ],
+  });
+
+  for (const row of activeReservations) {
+    if (compactPlate(row.license_plate) === target) {
+      return row;
+    }
+  }
+
+  return null;
+}
+
+function calculateParkingFee(vehicleType, timeIn, timeOut) {
+  const durationMs = timeOut - timeIn;
+  const durationHours = durationMs / (1000 * 60 * 60);
+
+  // Bảng giá
+  const pricing = {
+    car: { base: 10000, perBlock: 5000 },
+    motorcycle: { base: 5000, perBlock: 2000 },
+    motorbike: { base: 5000, perBlock: 2000 },
+    bicycle: { base: 2000, perBlock: 1000 },
+    truck: { base: 20000, perBlock: 10000 },
+    bus: { base: 30000, perBlock: 15000 },
+    other: { base: 10000, perBlock: 5000 },
+  };
+
+  const price = pricing[vehicleType] || pricing.car;
+  const blockSize = 2; // 2 giờ / block
+
+  const blocks = Math.ceil(durationHours / blockSize);
+  let amount = price.base;
+  if (blocks > 1) {
+    amount += (blocks - 1) * price.perBlock;
+  }
+
+  return {
+    duration: durationHours.toFixed(2),
+    blocks: blocks,
+    amount: amount,
+    currency: "VND",
+  };
 }
 
 // Chỉ lưu cảnh OCR đủ tốt
@@ -85,7 +169,8 @@ class AIWebhookController {
           .json({ success: false, message: "Thiếu biển số xe" });
       }
 
-      const normalizedPlate = license_plate.toUpperCase().trim();
+      const normalizedPlate = normalizePlate(license_plate);
+      const compactNormalizedPlate = compactPlate(license_plate);
       const ocrConf = parseFloat(req.body.ocr_confidence) || 0;
 
       if (!isValidPlate(normalizedPlate)) {
@@ -112,12 +197,9 @@ class AIWebhookController {
       // ────────────────────────────────────────────────────────────
 
       // Kiểm tra xe có đang gửi trong bãi không
-      const existingSession = await ParkingSession.findOne({
-        where: {
-          license_plate: normalizedPlate,
-          status: "IN_PARKING",
-        },
-      });
+      const existingSession = await findActiveSessionByPlate(
+        compactNormalizedPlate,
+      );
 
       if (existingSession) {
         return res.status(409).json({
@@ -127,9 +209,20 @@ class AIWebhookController {
         });
       }
 
+      // Nếu xe đã giữ chỗ trước đó, chuyển giữ chỗ -> đã vào bãi
+      const matchedReservation = await findActiveReservationByPlate(
+        compactNormalizedPlate,
+      );
+      if (matchedReservation) {
+        await matchedReservation.update({
+          status: "completed",
+          updated_at: new Date(),
+        });
+      }
+
       // Tạo phiên gửi xe mới
       const session = await ParkingSession.create({
-        license_plate: normalizedPlate,
+        license_plate: compactNormalizedPlate,
         vehicle_type: vehicle_type || "car",
         time_in: timestamp ? new Date(timestamp) : new Date(),
         status: "IN_PARKING",
@@ -140,7 +233,9 @@ class AIWebhookController {
         image_url: savedImageUrl,
       });
 
-      console.log(`[AI] Xe vao: ${normalizedPlate} | Camera: ${camera_id}`);
+      console.log(
+        `[AI] Xe vao: ${compactNormalizedPlate} | Camera: ${camera_id}`,
+      );
 
       // Emit WebSocket event để Web Admin cập nhật realtime
       const io = req.app.get("io");
@@ -149,7 +244,24 @@ class AIWebhookController {
           type: "VEHICLE_ENTRY",
           session: session,
           camera_id: camera_id,
+          reservation: matchedReservation
+            ? {
+                id: matchedReservation.id,
+                booking_code: matchedReservation.booking_code,
+                status: "completed",
+              }
+            : null,
         });
+
+        if (matchedReservation) {
+          io.emit("reservation:updated", {
+            type: "RESERVATION_CONSUMED_BY_ENTRY",
+            reservation_id: matchedReservation.id,
+            booking_code: matchedReservation.booking_code,
+            license_plate: matchedReservation.license_plate,
+            status: "completed",
+          });
+        }
       }
 
       return res.status(201).json({
@@ -183,22 +295,18 @@ class AIWebhookController {
         });
       }
 
-      const normalizedPlate = license_plate.toUpperCase().trim();
+      const normalizedPlate = normalizePlate(license_plate);
+      const compactNormalizedPlate = compactPlate(license_plate);
 
       // Tìm phiên gửi xe đang active
-      const session = await ParkingSession.findOne({
-        where: {
-          license_plate: normalizedPlate,
-          status: "IN_PARKING",
-        },
-        order: [["time_in", "DESC"]],
-      });
+      const session = await findActiveSessionByPlate(compactNormalizedPlate);
 
       if (!session) {
         return res.status(404).json({
           success: false,
           message: "Không tìm thấy xe trong bãi",
           license_plate: normalizedPlate,
+          license_plate_compact: compactNormalizedPlate,
         });
       }
 
@@ -207,7 +315,7 @@ class AIWebhookController {
       const timeIn = new Date(session.time_in);
 
       // Tính phí
-      const parkingFee = this.calculateParkingFee(
+      const parkingFee = calculateParkingFee(
         session.vehicle_type,
         timeIn,
         timeOut,
@@ -222,7 +330,7 @@ class AIWebhookController {
       });
 
       console.log(
-        ` [AI] Xe ra: ${normalizedPlate} | Phí: ${parkingFee.amount}đ | Camera: ${camera_id}`,
+        ` [AI] Xe ra: ${session.license_plate} | Phí: ${parkingFee.amount}đ | Camera: ${camera_id}`,
       );
 
       // Emit WebSocket event
@@ -254,44 +362,6 @@ class AIWebhookController {
         error: error.message,
       });
     }
-  }
-
-  /**
-   * [3] Tính phí đỗ xe
-   * Logic: Giá cơ bản 2h đầu, sau đó mỗi 2h +5000đ (car), +2000đ (motorcycle)
-   */
-  calculateParkingFee(vehicleType, timeIn, timeOut) {
-    const durationMs = timeOut - timeIn;
-    const durationHours = durationMs / (1000 * 60 * 60);
-
-    // Bảng giá
-    const pricing = {
-      car: { base: 10000, perBlock: 5000 },
-      motorcycle: { base: 5000, perBlock: 2000 },
-      motorbike: { base: 5000, perBlock: 2000 },
-      bicycle: { base: 2000, perBlock: 1000 },
-      truck: { base: 20000, perBlock: 10000 },
-      bus: { base: 30000, perBlock: 15000 },
-      other: { base: 10000, perBlock: 5000 },
-    };
-
-    const price = pricing[vehicleType] || pricing.car;
-    const blockSize = 2; // 2 giờ / block
-
-    // Tính số block
-    const blocks = Math.ceil(durationHours / blockSize);
-    let amount = price.base;
-
-    if (blocks > 1) {
-      amount += (blocks - 1) * price.perBlock;
-    }
-
-    return {
-      duration: durationHours.toFixed(2),
-      blocks: blocks,
-      amount: amount,
-      currency: "VND",
-    };
   }
 
   /**

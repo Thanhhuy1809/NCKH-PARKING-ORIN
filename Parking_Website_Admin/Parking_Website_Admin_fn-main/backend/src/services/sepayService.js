@@ -2,6 +2,8 @@ const axios = require("axios");
 const sepayConfig = require("../config/sepay");
 const Payment = require("../models/Payment");
 const ParkingSession = require("../models/ParkingSession.model");
+const ReservationPayment = require("../models/ReservationPayment.model");
+const ParkingReservation = require("../models/ParkingReservation.model");
 
 /**
  * SePay Service - Xử lý thanh toán qua ngân hàng
@@ -11,9 +13,11 @@ class SepayService {
   /**
    * [1] Tạo mã QR thanh toán
    */
-  async createPaymentQR(sessionId, amount, description = "") {
+  async createPaymentQRByCode(paymentCode, amount, description = "") {
     try {
-      const paymentCode = sepayConfig.generatePaymentCode(sessionId);
+      if (!paymentCode) {
+        throw new Error("Thiếu paymentCode");
+      }
 
       // Tạo nội dung chuyển khoản
       const content = `${paymentCode} ${description}`.trim();
@@ -45,6 +49,11 @@ class SepayService {
         error: error.message,
       };
     }
+  }
+
+  async createPaymentQR(sessionId, amount, description = "") {
+    const paymentCode = sepayConfig.generatePaymentCode(sessionId);
+    return this.createPaymentQRByCode(paymentCode, amount, description);
   }
 
   /**
@@ -189,33 +198,106 @@ class SepayService {
 
       // ── Chống trùng lặp theo transaction ID (SePay docs yêu cầu) ──────────
       const { Op } = require("sequelize");
-      const existingPayment = await Payment.findOne({
+      const existingSessionPayment = await Payment.findOne({
         where: { transaction_id: transactionId, status: "paid" },
       });
-      if (existingPayment) {
+      if (existingSessionPayment) {
         console.log(
           `[SePay] Duplicate webhook ignored: txId=${transactionId} already processed`,
         );
         return {
           success: true,
+          duplicate: true,
+          paymentType: "session",
           message: "Giao dịch đã được xử lý trước đó (duplicate)",
-          payment: existingPayment,
+          payment: existingSessionPayment,
         };
       }
 
-      // Trích xuất mã thanh toán từ nội dung (VD: "PARKING123 phi gui xe")
-      const paymentCodeMatch = transactionContent.match(/PARKING\d+/i);
+      const existingReservationPayment = await ReservationPayment.findOne({
+        where: { transaction_id: transactionId, status: "paid" },
+      });
+      if (existingReservationPayment) {
+        console.log(
+          `[SePay] Duplicate webhook ignored: txId=${transactionId} already processed (reservation)`,
+        );
+        return {
+          success: true,
+          duplicate: true,
+          paymentType: "reservation",
+          message: "Giao dịch đã được xử lý trước đó (duplicate)",
+          payment: existingReservationPayment,
+        };
+      }
+
+      // Trích xuất mã thanh toán từ nội dung (VD: "PARKING123 phi gui xe" | "RESV12 dat cho")
+      const paymentCodeMatch =
+        transactionContent.match(/(PARKING\d+|RESV\d+)/i);
       if (!paymentCodeMatch) {
         return {
           success: false,
-          message: `Không tìm thấy mã PARKING trong nội dung: "${transactionContent}"`,
+          message: `Không tìm thấy mã thanh toán (PARKING.../RESV...) trong nội dung: "${transactionContent}"`,
         };
       }
 
       const paymentCode = paymentCodeMatch[0].toUpperCase();
       console.log(`[SePay] Extracted payment code: ${paymentCode}`);
 
-      // Tìm payment record (cả pending và expired, vì user có thể chuyển khoản sát giờ)
+      // ── Reservation payments (RESV*) ───────────────────────────────────
+      if (paymentCode.startsWith("RESV")) {
+        const payment = await ReservationPayment.findOne({
+          where: {
+            payment_code: paymentCode,
+            status: { [Op.in]: ["pending", "expired"] },
+          },
+        });
+
+        if (!payment) {
+          return {
+            success: false,
+            message: `Không tìm thấy thanh toán đặt chỗ với mã: ${paymentCode}`,
+          };
+        }
+
+        const expectedAmount = parseFloat(payment.amount);
+        if (Math.abs(amountIn - expectedAmount) > 1000) {
+          console.warn(
+            `[WARN][SePay] Amount mismatch (reservation): received=${amountIn}, expected=${expectedAmount}`,
+          );
+          return {
+            success: false,
+            message: `Số tiền không khớp: nhận ${amountIn}, cần ${expectedAmount}`,
+          };
+        }
+
+        await payment.update({
+          status: "paid",
+          transaction_id: transactionId,
+          paid_at: new Date(),
+          metadata: webhookData,
+        });
+
+        const reservation = await ParkingReservation.findByPk(
+          payment.reservation_id,
+        );
+        if (reservation && reservation.status !== "active") {
+          await reservation.update({ status: "active" });
+        }
+
+        console.log(
+          `[SePay] Reservation payment success: ${paymentCode} - ${amountIn} VND (txId=${transactionId})`,
+        );
+
+        return {
+          success: true,
+          paymentType: "reservation",
+          message: "Thanh toán thành công",
+          payment,
+          reservation,
+        };
+      }
+
+      // ── Session payments (PARKING*) ───────────────────────────────────
       const payment = await Payment.findOne({
         where: {
           payment_code: paymentCode,
@@ -269,8 +351,9 @@ class SepayService {
 
       return {
         success: true,
+        paymentType: "session",
         message: "Thanh toán thành công",
-        payment: payment,
+        payment,
       };
     } catch (error) {
       console.error("[ERROR][SePay] Webhook Error:", error);

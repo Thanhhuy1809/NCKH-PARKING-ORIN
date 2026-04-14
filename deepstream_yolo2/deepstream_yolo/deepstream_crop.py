@@ -10,6 +10,8 @@ Chạy:
     python3.10 deepstream_crop.py --source rtsp://admin:To%40200519@192.168.1.13:554/Streaming/Channels/102
     python3.10 deepstream_crop.py --no-display
     python3.10 deepstream_crop.py --ocr          # Thêm PaddleOCR đọc biển
+    python3.10 deepstream_crop.py --event exit --camera-id CAM_EXIT_01 --source rtsp://admin:Zxc18102004%40@192.168.1.35:554/Streaming/Channels/102
+    python3.10 deepstream_crop.py --source rtsp://...cam_vao... --source-exit rtsp://...cam_ra... --ocr
 """
 
 import sys
@@ -17,8 +19,8 @@ import os
 import time
 import argparse
 import configparser
+import queue
 from datetime import datetime
-from collections import deque
 import threading
 import requests
 
@@ -34,7 +36,10 @@ import cv2
 # Config
 # ==============================================================================
 LABELS = ["BSD", "BSV"]
-BACKEND_URL = "http://192.168.1.38:5000"   # IP máy PC chạy backend
+DEFAULT_BACKEND_URL = "http://192.168.1.31:5000"  # IP laptop chạy backend
+BACKEND_URL = os.getenv("PARKING_BACKEND_URL", DEFAULT_BACKEND_URL).rstrip("/")
+DEFAULT_EVENT = os.getenv("PARKING_EVENT", "entry").strip().lower()
+DEFAULT_CAMERA_ID = os.getenv("PARKING_CAMERA_ID", "")
 OUTPUT_FOLDER = "plates"
 MIN_CONFIDENCE = 0.3
 MIN_BOX_W = 50
@@ -74,6 +79,82 @@ def get_frame_from_buffer(gst_buffer, batch_meta, frame_meta):
     return frame
 
 
+class AsyncWebSender:
+    """Gửi dữ liệu lên backend ở luồng nền để không block pipeline thread."""
+
+    def __init__(self, backend_url, timeout_sec=3.0, max_queue=512):
+        self.backend_url = str(backend_url or "").rstrip("/")
+        self.timeout_sec = timeout_sec
+        self.queue = queue.Queue(maxsize=max_queue)
+        self.stop_event = threading.Event()
+        self.worker = threading.Thread(target=self._run, daemon=True)
+        self.worker.start()
+
+    def submit(self, endpoint_path, payload, image_path, source_id, event_name, plate_text):
+        item = {
+            "endpoint_path": endpoint_path,
+            "payload": payload,
+            "image_path": image_path,
+            "source_id": source_id,
+            "event_name": event_name,
+            "plate_text": plate_text,
+        }
+        try:
+            self.queue.put_nowait(item)
+            return True
+        except queue.Full:
+            print(f"  [WEB][S{source_id}] DROP queue full '{plate_text}'")
+            return False
+
+    def _run(self):
+        while not self.stop_event.is_set() or not self.queue.empty():
+            try:
+                item = self.queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
+
+            sid = item["source_id"]
+            event_name = item["event_name"]
+            plate_text = item["plate_text"]
+
+            try:
+                import base64
+
+                with open(item["image_path"], "rb") as img_f:
+                    img_b64 = base64.b64encode(img_f.read()).decode("utf-8")
+
+                body = dict(item["payload"])
+                body["image_base64"] = img_b64
+
+                resp = requests.post(
+                    f"{self.backend_url}{item['endpoint_path']}",
+                    json=body,
+                    timeout=self.timeout_sec,
+                )
+                if 200 <= resp.status_code < 300:
+                    print(f"  [WEB][S{sid}] {event_name.upper()} -> {resp.status_code} '{plate_text}'")
+                else:
+                    detail = ""
+                    try:
+                        j = resp.json()
+                        if isinstance(j, dict):
+                            detail = j.get("error") or j.get("message") or ""
+                    except Exception:
+                        detail = (resp.text or "").strip()[:180]
+                    print(
+                        f"  [WEB][S{sid}] {event_name.upper()} -> {resp.status_code} '{plate_text}'"
+                        + (f" | {detail}" if detail else "")
+                    )
+            except Exception as e:
+                print(f"  [WEB][S{sid}] Failed '{plate_text}': {e}")
+            finally:
+                self.queue.task_done()
+
+    def stop(self):
+        self.stop_event.set()
+        self.worker.join(timeout=3)
+
+
 class PlateOCRSimple:
     """PaddleOCR wrapper đơn giản."""
     def __init__(self, use_gpu=True):
@@ -108,8 +189,31 @@ class PlateOCRSimple:
 # ==============================================================================
 def make_osd_probe(output_dir, min_conf, min_w, min_h,
                    bestshot_sec, cooldown_sec, max_per_tracker,
-                   ocr_engine=None, no_display=False, gate_mode=False):
+                   ocr_engine=None, no_display=False, gate_mode=False,
+                   event="entry", camera_id="CAM_ENTRY_01",
+                   event_by_source=None, camera_id_by_source=None,
+                   web_sender=None):
     """Tạo probe function gắn vào OSD sink pad."""
+
+    if event_by_source is None:
+        event_by_source = {0: event}
+    if camera_id_by_source is None:
+        camera_id_by_source = {0: camera_id}
+
+    event_by_source = {
+        int(k): ("exit" if str(v).strip().lower() == "exit" else "entry")
+        for k, v in event_by_source.items()
+    }
+    camera_id_by_source = {int(k): str(v).strip() for k, v in camera_id_by_source.items()}
+
+    default_event = event_by_source.get(0, "entry")
+    default_camera_id = camera_id_by_source.get(0, camera_id)
+
+    def event_for_source(source_id):
+        return event_by_source.get(source_id, default_event)
+
+    def camera_for_source(source_id):
+        return camera_id_by_source.get(source_id, default_camera_id)
 
     bestshot_buffer = {}   # tid → {crop, conf, label, t_start, last_seen_frame}
     plate_seen = {}
@@ -133,6 +237,7 @@ def make_osd_probe(output_dir, min_conf, min_w, min_h,
             except StopIteration:
                 break
 
+            source_id = int(frame_meta.source_id)
             frame_count[0] += 1
             now = time.time()
 
@@ -164,6 +269,7 @@ def make_osd_probe(output_dir, min_conf, min_w, min_h,
                 if conf >= min_conf and w >= min_w and h >= min_h:
                     label = LABELS[class_id] if class_id < len(LABELS) else f"cls{class_id}"
                     detections.append({
+                        "sid": source_id,
                         "x1": x1, "y1": y1, "x2": x2, "y2": y2,
                         "conf": conf, "class_id": class_id,
                         "label": label, "tid": tracker_id
@@ -186,11 +292,13 @@ def make_osd_probe(output_dir, min_conf, min_w, min_h,
             # Best-shot buffer
             if frame is not None:
                 for det in detections:
+                    sid = det["sid"]
                     tid = det["tid"]
+                    key = (sid, tid)
                     conf = det["conf"]
                     label = det["label"]
 
-                    if tracker_saved.get(tid, 0) >= max_per_tracker:
+                    if tracker_saved.get(key, 0) >= max_per_tracker:
                         continue
 
                     x1 = max(0, det["x1"])
@@ -202,55 +310,59 @@ def make_osd_probe(output_dir, min_conf, min_w, min_h,
                     if crop.size == 0:
                         continue
 
-                    if tid not in bestshot_buffer:
-                        bestshot_buffer[tid] = {
+                    if key not in bestshot_buffer:
+                        bestshot_buffer[key] = {
                             "crop": crop.copy(), "conf": conf,
                             "label": label, "t_start": now
                         }
-                    elif conf > bestshot_buffer[tid]["conf"]:
-                        bestshot_buffer[tid].update({
+                    elif conf > bestshot_buffer[key]["conf"]:
+                        bestshot_buffer[key].update({
                             "crop": crop.copy(), "conf": conf,
                             "label": label
                         })
 
             # Flush buffer
-            active_tids = {d["tid"] for d in detections}
+            active_keys = {(d["sid"], d["tid"]) for d in detections}
             flush_ids = []
 
             if gate_mode:
                 # Gate mode: chỉ flush khi tracker biến mất đủ lâu
-                for tid in list(bestshot_buffer.keys()):
-                    if tid in active_tids:
-                        missing_frames[tid] = 0  # reset
+                for key in list(bestshot_buffer.keys()):
+                    if key in active_keys:
+                        missing_frames[key] = 0  # reset
                     else:
-                        missing_frames[tid] = missing_frames.get(tid, 0) + 1
-                        if missing_frames[tid] >= GATE_MISSING_FRAMES:
-                            flush_ids.append(tid)
+                        missing_frames[key] = missing_frames.get(key, 0) + 1
+                        if missing_frames[key] >= GATE_MISSING_FRAMES:
+                            flush_ids.append(key)
             else:
                 # Normal mode: flush theo thời gian + khi mất tracker
-                for tid, buf in bestshot_buffer.items():
+                for key, buf in bestshot_buffer.items():
                     if now - buf["t_start"] >= bestshot_sec:
-                        flush_ids.append(tid)
-                for tid in list(bestshot_buffer.keys()):
-                    if tid not in active_tids and tid not in flush_ids:
-                        flush_ids.append(tid)
+                        flush_ids.append(key)
+                for key in list(bestshot_buffer.keys()):
+                    if key not in active_keys and key not in flush_ids:
+                        flush_ids.append(key)
 
-            for tid in flush_ids:
-                buf = bestshot_buffer.pop(tid, None)
-                missing_frames.pop(tid, None)
+            for key in flush_ids:
+                sid, tid = key
+                buf = bestshot_buffer.pop(key, None)
+                missing_frames.pop(key, None)
                 if buf is None:
                     continue
 
                 crop = buf["crop"]
                 conf = buf["conf"]
                 label = buf["label"]
+                current_event = event_for_source(sid)
+                endpoint_path = "/api/ai/vehicle-exit" if current_event == "exit" else "/api/ai/vehicle-entry"
+                current_camera_id = camera_for_source(sid)
 
                 ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                fname = f"plate_{ts}_id{tid}_{label}_{conf:.2f}.jpg"
+                fname = f"plate_{ts}_src{sid}_id{tid}_{label}_{conf:.2f}.jpg"
                 fpath = os.path.join(output_dir, fname)
                 cv2.imwrite(fpath, crop)
                 total_crops[0] += 1
-                tracker_saved[tid] = tracker_saved.get(tid, 0) + 1
+                tracker_saved[key] = tracker_saved.get(key, 0) + 1
 
                 # OCR (nếu có)
                 if ocr_engine:
@@ -266,31 +378,42 @@ def make_osd_probe(output_dir, min_conf, min_w, min_h,
                             f.write(f"timestamp: {datetime.now().isoformat()}\n")
                         print(f"  [OK] {text} ({ocr_conf:.0%}) {label} conf={conf:.2f}")
                         # Gửi thẳng lên backend — backend lo validate
-                        if text not in plate_seen or (now - plate_seen[text]) >= cooldown_sec:
-                            plate_seen[text] = now
-                            try:
-                                import base64
-                                with open(fpath, 'rb') as img_f:
-                                    img_b64 = base64.b64encode(img_f.read()).decode('utf-8')
-                                payload = {
-                                    "license_plate": text,
-                                    "vehicle_type": "car",
-                                    "camera_id": "CAM_ENTRY_01",
-                                    "timestamp": datetime.utcnow().isoformat() + 'Z',
-                                    "image_base64": img_b64,
-                                    "det_confidence": conf,
-                                    "ocr_confidence": ocr_conf,
-                                }
-                                resp = requests.post(
-                                    f"{BACKEND_URL}/api/ai/vehicle-entry",
-                                    json=payload, timeout=3
+                        cooldown_key = f"{sid}:{current_event}:{text}"
+                        if cooldown_key not in plate_seen or (now - plate_seen[cooldown_key]) >= cooldown_sec:
+                            plate_seen[cooldown_key] = now
+                            payload = {
+                                "license_plate": text,
+                                "vehicle_type": "car",
+                                "camera_id": current_camera_id,
+                                "timestamp": datetime.now().astimezone().isoformat(),
+                                "det_confidence": conf,
+                                "ocr_confidence": ocr_conf,
+                            }
+                            if web_sender is not None:
+                                web_sender.submit(
+                                    endpoint_path=endpoint_path,
+                                    payload=payload,
+                                    image_path=fpath,
+                                    source_id=sid,
+                                    event_name=current_event,
+                                    plate_text=text,
                                 )
-                                print(f"  [WEB] Sent → {resp.status_code} '{text}'")
-                            except Exception as e:
-                                print(f"  [WEB] Failed: {e}")
+                            else:
+                                try:
+                                    import base64
+                                    with open(fpath, 'rb') as img_f:
+                                        img_b64 = base64.b64encode(img_f.read()).decode('utf-8')
+                                    payload["image_base64"] = img_b64
+                                    resp = requests.post(
+                                        f"{BACKEND_URL}{endpoint_path}",
+                                        json=payload, timeout=3
+                                    )
+                                    print(f"  [WEB][S{sid}] {current_event.upper()} -> {resp.status_code} '{text}'")
+                                except Exception as e:
+                                    print(f"  [WEB][S{sid}] Failed '{text}': {e}")
                         else:
-                            remaining = cooldown_sec - (now - plate_seen[text])
-                            print(f"  [WEB] Skip '{text}' cooldown {remaining:.0f}s")
+                            remaining = cooldown_sec - (now - plate_seen[cooldown_key])
+                            print(f"  [WEB][S{sid}] Skip '{text}' cooldown {remaining:.0f}s")
                     else:
                         print(f"  [CROP] {fname} (no OCR text)")
                 else:
@@ -298,10 +421,10 @@ def make_osd_probe(output_dir, min_conf, min_w, min_h,
 
             # Dọn dẹp
             if frame_count[0] % 1000 == 0:
-                dead = [t for t in tracker_saved
-                        if t not in active_tids and t not in bestshot_buffer]
-                for t in dead:
-                    del tracker_saved[t]
+                dead = [k for k in tracker_saved
+                    if k not in active_keys and k not in bestshot_buffer]
+                for k in dead:
+                    del tracker_saved[k]
 
             # FPS log
             if frame_count[0] % 300 == 0:
@@ -322,25 +445,39 @@ def make_osd_probe(output_dir, min_conf, min_w, min_h,
 # ==============================================================================
 # Build DeepStream Pipeline
 # ==============================================================================
-def build_pipeline(source_uri, config_infer, engine_path,
+def build_pipeline(source_uris, config_infer, engine_path,
                    tracker_ll_lib, tracker_config,
                    output_dir, min_conf, min_w, min_h,
                    bestshot_sec, cooldown_sec, max_per_tracker,
                    ocr_engine=None, no_display=False, **kwargs):
-    """Build GStreamer pipeline: source → decode → mux → nvinfer → tracker → osd → sink"""
+    """Build GStreamer pipeline: multi-source → mux → infer → tracker → osd → (tiler) → sink"""
 
     Gst.init(None)
     pipeline = Gst.Pipeline()
     if not pipeline:
         sys.exit("[ERROR] Cannot create pipeline")
 
-    # ---- Source ----
-    source = Gst.ElementFactory.make("uridecodebin", "uri-decode-bin")
-    source.set_property("uri", source_uri)
+    if isinstance(source_uris, str):
+        source_uris = [source_uris]
+    source_uris = [u for u in source_uris if u]
+    if not source_uris:
+        sys.exit("[ERROR] No source URIs provided")
+
+    num_sources = len(source_uris)
+
+    # ---- Sources ----
+    sources = []
+    for idx, uri in enumerate(source_uris):
+        src = Gst.ElementFactory.make("uridecodebin", f"uri-decode-bin-{idx}")
+        if not src:
+            sys.exit(f"[ERROR] Cannot create source {idx}")
+        src.set_property("uri", uri)
+        sources.append(src)
+        pipeline.add(src)
 
     # ---- Streammux ----
     streammux = Gst.ElementFactory.make("nvstreammux", "stream-muxer")
-    streammux.set_property("batch-size", 1)
+    streammux.set_property("batch-size", num_sources)
     streammux.set_property("width", MUXER_OUTPUT_WIDTH)
     streammux.set_property("height", MUXER_OUTPUT_HEIGHT)
     streammux.set_property("batched-push-timeout", MUXER_BATCH_TIMEOUT_USEC)
@@ -368,6 +505,18 @@ def build_pipeline(source_uri, config_infer, engine_path,
     nvosd = Gst.ElementFactory.make("nvdsosd", "onscreendisplay")
     nvosd.set_property("process-mode", 1)  # GPU
 
+    # ---- Tiler (for multi-cam display) ----
+    use_tiler = (num_sources > 1) and (not no_display)
+    tiler = None
+    if use_tiler:
+        tiler = Gst.ElementFactory.make("nvmultistreamtiler", "nv-tiler")
+        rows = 1 if num_sources <= 2 else 2
+        cols = 2 if num_sources >= 2 else 1
+        tiler.set_property("rows", rows)
+        tiler.set_property("columns", cols)
+        tiler.set_property("width", MUXER_OUTPUT_WIDTH)
+        tiler.set_property("height", MUXER_OUTPUT_HEIGHT)
+
     # ---- Sink ----
     if no_display:
         sink = Gst.ElementFactory.make("fakesink", "fakesink")
@@ -382,34 +531,44 @@ def build_pipeline(source_uri, config_infer, engine_path,
     sink.set_property("sync", 0)  # Không sync → realtime
 
     # ---- Add to pipeline ----
-    for el in [source, streammux, pgie, tracker, nvvidconv, capsfilter, nvosd, sink]:
+    elems = [streammux, pgie, tracker, nvvidconv, capsfilter, nvosd]
+    if use_tiler:
+        elems.append(tiler)
+    elems.append(sink)
+
+    for el in elems:
         if not el:
             sys.exit(f"[ERROR] Cannot create element")
         pipeline.add(el)
 
     # ---- Link ----
-    # streammux → pgie → tracker → nvvidconv → nvosd → sink
+    # streammux → pgie → tracker → nvvidconv → capsfilter → nvosd → (tiler) → sink
     streammux.link(pgie)
     pgie.link(tracker)
     tracker.link(nvvidconv)
     nvvidconv.link(capsfilter)
     capsfilter.link(nvosd)
-    nvosd.link(sink)
+    if use_tiler:
+        nvosd.link(tiler)
+        tiler.link(sink)
+    else:
+        nvosd.link(sink)
 
-    # ---- uridecodebin pad-added callback ----
-    def decodebin_newpad(decodebin, pad):
+    # ---- uridecodebin pad-added callback per source ----
+    def decodebin_newpad(decodebin, pad, src_index):
         caps = pad.get_current_caps()
         if not caps:
             return
         struct = caps.get_structure(0)
         name = struct.get_name()
         if name.startswith("video/"):
-            sinkpad = streammux.request_pad_simple("sink_0")
+            sinkpad = streammux.request_pad_simple(f"sink_{src_index}")
             if sinkpad and not sinkpad.is_linked():
                 pad.link(sinkpad)
-                print(f"[PIPELINE] Video pad linked: {name}")
+                print(f"[PIPELINE] Source {src_index} linked: {name}")
 
-    source.connect("pad-added", decodebin_newpad)
+    for idx, src in enumerate(sources):
+        src.connect("pad-added", decodebin_newpad, idx)
 
     # ---- Probe trên OSD sink pad ----
     osdsinkpad = nvosd.get_static_pad("sink")
@@ -417,7 +576,12 @@ def build_pipeline(source_uri, config_infer, engine_path,
         output_dir, min_conf, min_w, min_h,
         bestshot_sec, cooldown_sec, max_per_tracker,
         ocr_engine=ocr_engine, no_display=no_display,
-        gate_mode=kwargs.get("gate_mode", False)
+        gate_mode=kwargs.get("gate_mode", False),
+        event=kwargs.get("event", "entry"),
+        camera_id=kwargs.get("camera_id", "CAM_ENTRY_01"),
+        event_by_source=kwargs.get("event_by_source"),
+        camera_id_by_source=kwargs.get("camera_id_by_source"),
+        web_sender=kwargs.get("web_sender"),
     )
     osdsinkpad.add_probe(Gst.PadProbeType.BUFFER, probe_fn, 0)
 
@@ -450,9 +614,33 @@ def parse_app_config(config_path):
 
 
 def main():
+    global BACKEND_URL
+
     parser = argparse.ArgumentParser(description="DeepStream Crop Biển Số")
     parser.add_argument("-c", "--config", default="deepstream_app_config.txt")
     parser.add_argument("--source", default=None, help="RTSP URI (override config)")
+    parser.add_argument("--source-exit", default=None, help="RTSP URI camera ra (source 2)")
+    parser.add_argument(
+        "--backend",
+        default=os.getenv("PARKING_BACKEND_URL", DEFAULT_BACKEND_URL),
+        help="Backend base URL (ví dụ: http://192.168.1.31:5000)",
+    )
+    parser.add_argument(
+        "--event",
+        choices=["entry", "exit"],
+        default=DEFAULT_EVENT if DEFAULT_EVENT in ("entry", "exit") else "entry",
+        help="Loại sự kiện gửi backend: entry (xe vào) hoặc exit (xe ra)",
+    )
+    parser.add_argument(
+        "--camera-id",
+        default=DEFAULT_CAMERA_ID,
+        help="ID camera gửi về backend (vd: CAM_ENTRY_01 / CAM_EXIT_01)",
+    )
+    parser.add_argument(
+        "--camera-id-exit",
+        default=os.getenv("PARKING_CAMERA_ID_EXIT", "CAM_EXIT_01"),
+        help="ID camera ra khi dùng --source-exit",
+    )
     parser.add_argument("--no-display", action="store_true")
     parser.add_argument("--ocr", action="store_true", help="Thêm PaddleOCR đọc biển")
     parser.add_argument("--cpu-ocr", action="store_true", help="OCR trên CPU")
@@ -468,6 +656,9 @@ def main():
     if not source:
         sys.exit("[ERROR] Không có source! Dùng --source rtsp://...")
 
+    source_exit = (args.source_exit or "").strip()
+    has_source_exit = bool(source_exit)
+
     config_infer = cfg.get("config_infer", "config_infer_primary_yoloV8.txt")
     engine_path = cfg.get("engine", "best.engine")
     tracker_lib = cfg.get("tracker_lib",
@@ -478,6 +669,20 @@ def main():
     min_conf = cfg.get("min_conf", MIN_CONFIDENCE)
     min_w = cfg.get("min_w", MIN_BOX_W)
     min_h = cfg.get("min_h", MIN_BOX_H)
+    BACKEND_URL = str(args.backend or DEFAULT_BACKEND_URL).rstrip("/")
+    event = (args.event or "entry").strip().lower()
+    camera_id = (args.camera_id or "").strip() or ("CAM_EXIT_01" if event == "exit" else "CAM_ENTRY_01")
+    camera_id_exit = (args.camera_id_exit or "").strip() or "CAM_EXIT_01"
+
+    source_uris = [source]
+    event_by_source = {0: event}
+    camera_id_by_source = {0: camera_id}
+
+    # Khi có source-exit => chạy 2 camera chung 1 process
+    if source_exit:
+        source_uris.append(source_exit)
+        event_by_source[1] = "exit"
+        camera_id_by_source[1] = camera_id_exit
 
     if args.gate_mode:
         bestshot_sec = GATE_BESTSHOT_SEC
@@ -500,6 +705,8 @@ def main():
     print("  DeepStream Crop Biển Số (HW Decode + NvDCF Tracker)")
     print("=" * 60)
     print(f"  Source     : {source}")
+    if source_exit:
+        print(f"  Source Exit: {source_exit}")
     print(f"  Engine     : {engine_path}")
     print(f"  Infer cfg  : {config_infer}")
     print(f"  Output     : {output_dir}")
@@ -507,7 +714,15 @@ def main():
     print(f"  Gate mode  : {'ON' if args.gate_mode else 'OFF'}")
     print(f"  Buffer     : {bestshot_sec}s")
     print(f"  OCR        : {'ON' if args.ocr else 'OFF'}")
-    print(f"  Display    : {'OFF' if args.no_display else 'ON'}")
+    print(f"  Event      : {event.upper()}")
+    print(f"  Camera ID  : {camera_id}")
+    if source_exit:
+        print(f"  Event S1   : EXIT")
+        print(f"  Camera S1  : {camera_id_exit}")
+        print(f"  Display    : {'OFF' if args.no_display else 'ON (TILED 2 CAM)'}")
+    else:
+        print(f"  Display    : {'OFF' if args.no_display else 'ON'}")
+    print(f"  Backend    : {BACKEND_URL}{'/api/ai/vehicle-exit' if event == 'exit' else '/api/ai/vehicle-entry'}")
     print("=" * 60)
 
     # OCR
@@ -517,9 +732,11 @@ def main():
     elif args.ocr:
         print("[WARN] PaddleOCR not installed, OCR disabled")
 
+    web_sender = AsyncWebSender(BACKEND_URL, timeout_sec=3.0, max_queue=512)
+
     # Build pipeline
     pipeline = build_pipeline(
-        source_uri=source,
+        source_uris=source_uris,
         config_infer=config_infer,
         engine_path=engine_path,
         tracker_ll_lib=tracker_lib,
@@ -533,7 +750,12 @@ def main():
         max_per_tracker=max_per_tracker,
         ocr_engine=ocr_engine,
         no_display=args.no_display,
-        gate_mode=args.gate_mode
+        gate_mode=args.gate_mode,
+        event=event,
+        camera_id=camera_id,
+        event_by_source=event_by_source,
+        camera_id_by_source=camera_id_by_source,
+        web_sender=web_sender,
     )
 
     # Run
@@ -552,6 +774,11 @@ def main():
             loop.quit()
         elif t == Gst.MessageType.ERROR:
             err, debug = message.parse_error()
+            err_msg = str(err)
+            dbg_msg = str(debug or "")
+            if has_source_exit and "uri-decode-bin-1" in dbg_msg:
+                print(f"[WARN] Secondary source error, continue with primary: {err}: {debug}")
+                return True
             print(f"[ERROR] {err}: {debug}")
             loop.quit()
         elif t == Gst.MessageType.WARNING:
@@ -568,6 +795,7 @@ def main():
         print("\n[INFO] Stopped by Ctrl+C")
 
     pipeline.set_state(Gst.State.NULL)
+    web_sender.stop()
     print(f"[INFO] Output: {os.path.abspath(output_dir)}/")
 
 

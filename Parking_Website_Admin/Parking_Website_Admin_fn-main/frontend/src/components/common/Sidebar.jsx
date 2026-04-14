@@ -5,8 +5,10 @@ const Sidebar = ({ isOpen, onClose }) => {
   const navItems = [
     { to: "/dashboard", label: "Tổng quan" },
     { to: "/parking", label: "Xe đang gửi" },
+    { to: "/parking-overview", label: "Toàn bộ trong bãi" },
     { to: "/paid", label: "Đã thanh toán" },
     { to: "/debt", label: "Chưa thanh toán" },
+    { to: "/accounts", label: "Tài khoản" },
   ];
 
   return (
