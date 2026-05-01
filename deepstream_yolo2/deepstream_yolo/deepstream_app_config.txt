@@ -13,7 +13,7 @@ gpu-id=0
 [source0]
 enable=1
 type=4
-uri=rtsp://admin:To%40200519@192.168.1.13:554/Streaming/Channels/102
+uri=rtsp://admin:To%40200519@192.168.1.14:554/Streaming/Channels/102
 num-sources=1
 gpu-id=0
 latency=200
@@ -37,13 +37,21 @@ font=Serif
 [primary-gie]
 enable=1
 gpu-id=0
+model-engine-file=yolov8n.engine
+batch-size=2
+config-file=config_infer_primary_vehicle.txt
+
+[secondary-gie]
+enable=1
+gpu-id=0
 model-engine-file=best.engine
-batch-size=1
-config-file=config_infer_primary_yoloV8.txt
+batch-size=16
+config-file=config_infer_secondary_plate.txt
+operate-on-gie-id=1
 
 [streammux]
 gpu-id=0
-batch-size=1
+batch-size=2
 width=1280
 height=720
 live-source=1

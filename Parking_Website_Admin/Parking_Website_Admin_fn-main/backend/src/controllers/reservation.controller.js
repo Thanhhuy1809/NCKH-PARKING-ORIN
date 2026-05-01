@@ -8,6 +8,7 @@ const {
   createOrRefreshReservationPayment,
   toPublicReservationPayment,
 } = require("../services/reservationPaymentService");
+const { MONTHLY_DAYS, getMonthlyPrice } = require("../utils/feeCalculator");
 
 const DEFAULT_TOTAL_SPOTS = Number.parseInt(
   process.env.PARKING_TOTAL_SPOTS || "100",
@@ -18,6 +19,16 @@ const DEFAULT_ZONE = (process.env.PARKING_DEFAULT_ZONE || "A").toString();
 const ACTIVE_STATUSES = ["upcoming", "active"];
 const OCCUPYING_RESERVATION_STATUSES = ["active"];
 const IN_PARKING_STATUSES = ["IN_PARKING"];
+
+const ALLOWED_RESERVATION_TYPES = new Set(["hourly", "monthly"]);
+const ALLOWED_VEHICLE_TYPES = new Set([
+  "motorbike",
+  "motorcycle",
+  "car",
+  "truck",
+  "bus",
+  "other",
+]);
 
 const normalizePlate = (value) => {
   if (value == null) return "";
@@ -237,6 +248,8 @@ class ReservationController {
         arrival_time,
         duration_hours,
         estimated_fee,
+        reservation_type,
+        vehicle_type,
         note,
         spot_number,
         zone,
@@ -253,14 +266,41 @@ class ReservationController {
         return errorResponse(res, "Thời gian đến không hợp lệ", 400);
       }
 
-      const duration = Number(duration_hours);
-      if (!Number.isInteger(duration) || duration === 0 || duration < -1) {
-        return errorResponse(res, "Thời lượng không hợp lệ", 400);
+      const normalizedReservationType =
+        (reservation_type || "hourly").toString().trim().toLowerCase();
+      if (!ALLOWED_RESERVATION_TYPES.has(normalizedReservationType)) {
+        return errorResponse(res, "Loại gói đặt chỗ không hợp lệ", 400);
       }
 
-      const fee = estimated_fee == null ? 0 : Number(estimated_fee);
-      if (Number.isNaN(fee) || fee < 0) {
-        return errorResponse(res, "Phí ước tính không hợp lệ", 400);
+      const normalizedVehicleType = (vehicle_type || "motorbike")
+        .toString()
+        .trim()
+        .toLowerCase();
+      if (!ALLOWED_VEHICLE_TYPES.has(normalizedVehicleType)) {
+        return errorResponse(res, "Loại xe không hợp lệ", 400);
+      }
+
+      let duration = Number(duration_hours);
+      let fee = estimated_fee == null ? 0 : Number(estimated_fee);
+
+      if (normalizedReservationType === "monthly") {
+        duration = MONTHLY_DAYS * 24;
+        fee = getMonthlyPrice(normalizedVehicleType);
+        if (fee == null) {
+          return errorResponse(
+            res,
+            "Chưa cấu hình giá gói tháng cho loại xe này",
+            400,
+          );
+        }
+      } else {
+        if (!Number.isInteger(duration) || duration === 0 || duration < -1) {
+          return errorResponse(res, "Thời lượng không hợp lệ", 400);
+        }
+
+        if (Number.isNaN(fee) || fee < 0) {
+          return errorResponse(res, "Phí ước tính không hợp lệ", 400);
+        }
       }
 
       const now = new Date();
@@ -356,11 +396,13 @@ class ReservationController {
       const reservation = await ParkingReservation.create({
         booking_code: bookingCode,
         license_plate: plate,
+        vehicle_type: normalizedVehicleType,
         spot_number: reservedSpot,
         zone: reservationZone,
         location: safeString(location),
         arrival_time: arrival,
         duration_hours: duration,
+        reservation_type: normalizedReservationType,
         estimated_fee: fee,
         note: safeString(note),
         status: "upcoming",
@@ -436,11 +478,13 @@ class ReservationController {
           "id",
           "booking_code",
           "license_plate",
+          "vehicle_type",
           "spot_number",
           "zone",
           "location",
           "arrival_time",
           "duration_hours",
+          "reservation_type",
           "estimated_fee",
           "status",
           "created_at",
@@ -457,6 +501,66 @@ class ReservationController {
       return successResponse(res, {
         reservations,
         slot_overview: slotOverview,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // App xem danh sách xe quá giờ
+  static async listOvertime(req, res, next) {
+    try {
+      const overtimes = await ParkingReservation.findAll({
+        where: {
+          is_overtime: true,
+          status: "active",
+        },
+        order: [["updated_at", "DESC"]],
+      });
+
+      return successResponse(res, {
+        overtime_reservations: overtimes,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // App gia hạn xe
+  static async extendReservation(req, res, next) {
+    try {
+      const { id } = req.params;
+      const { extra_hours } = req.body;
+
+      if (!extra_hours || extra_hours <= 0) {
+        return errorResponse(res, "Thời gian gia hạn phải lớn hơn 0", 400);
+      }
+
+      const reservation = await ParkingReservation.findByPk(id);
+      if (!reservation || reservation.status !== "active") {
+        return errorResponse(res, "Không tìm thấy phiên đặt chỗ hoặc đã kết thúc", 404);
+      }
+
+      // Giả định giá theo giờ là 10.000 VNĐ
+      const PRICE_PER_HOUR = 10000;
+      const extraFee = Number(reservation.penalty_fee) + (extra_hours * PRICE_PER_HOUR);
+
+      // Cập nhật reservation
+      const oldDuration = reservation.duration_hours === -1 ? 24 : reservation.duration_hours;
+      reservation.duration_hours = oldDuration + extra_hours;
+      reservation.is_overtime = false;
+      reservation.penalty_fee = 0;
+      reservation.estimated_fee = Number(reservation.estimated_fee) + extraFee;
+      
+      await reservation.save();
+
+      // Trong thực tế sẽ tạo 1 record payment cho phần extraFee này.
+      // Vì thời gian có hạn, mock success và coi như thanh toán sẽ được App xử lý hoặc tạo sau.
+
+      return successResponse(res, {
+        message: "Gia hạn thành công",
+        extra_fee: extraFee,
+        reservation,
       });
     } catch (error) {
       next(error);

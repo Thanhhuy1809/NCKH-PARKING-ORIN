@@ -12,7 +12,9 @@ const normalizePlate = (value) =>
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
 
-const formatReservationDuration = (durationHours) => {
+const formatReservationDuration = (durationHours, reservationType) => {
+  const normalizedType = (reservationType || "").toString().trim().toLowerCase();
+  if (normalizedType === "monthly") return "1 tháng";
   const value = Number(durationHours);
   if (!Number.isFinite(value)) return "--";
   if (value === -1) return "Cả ngày";
@@ -38,10 +40,17 @@ const reservationStatusLabel = (status) => {
   }
 };
 
-const reservationEndTime = (arrivalTime, durationHours) => {
+const reservationEndTime = (arrivalTime, durationHours, reservationType) => {
   if (!arrivalTime) return null;
   const start = new Date(arrivalTime);
   if (Number.isNaN(start.getTime())) return null;
+
+  const normalizedType = (reservationType || "").toString().trim().toLowerCase();
+  if (normalizedType === "monthly") {
+    const end = new Date(start);
+    end.setDate(end.getDate() + 30);
+    return end;
+  }
 
   const duration = Number(durationHours);
   if (!Number.isFinite(duration) || duration === -1) {
@@ -162,6 +171,7 @@ const ParkingOccupancy = () => {
       const endTime = reservationEndTime(
         reservation.arrival_time,
         reservation.duration_hours,
+        reservation.reservation_type || reservation.reservationType,
       );
 
       const zone = (reservation.zone || "").toString().trim();
@@ -178,7 +188,10 @@ const ParkingOccupancy = () => {
         statusLabel: reservationStatusLabel(reservation.status),
         startTime: reservation.arrival_time,
         endTime,
-        duration: formatReservationDuration(reservation.duration_hours),
+        duration: formatReservationDuration(
+          reservation.duration_hours,
+          reservation.reservation_type || reservation.reservationType,
+        ),
         spot: spotLabel,
         camera: "App",
         note: reservation.booking_code || "Đặt chỗ từ app",

@@ -485,7 +485,21 @@ const Dashboard = () => {
           <h4 className="text-sm font-medium text-slate-600 mb-2">
             Trung bình thời gian gửi
           </h4>
-          <p className="text-2xl font-bold text-slate-900">2.5h</p>
+          <p className="text-2xl font-bold text-slate-900">
+            {(() => {
+              const completed = allSessions.filter(
+                (s) => s.time_in && s.time_out,
+              );
+              if (completed.length === 0) return "—";
+              const totalMinutes = completed.reduce((sum, s) => {
+                const mins =
+                  (new Date(s.time_out) - new Date(s.time_in)) / (1000 * 60);
+                return sum + Math.max(0, mins);
+              }, 0);
+              const avgHours = totalMinutes / completed.length / 60;
+              return `${avgHours.toFixed(1)}h`;
+            })()}
+          </p>
         </div>
         <div className="glass-card rounded-xl p-4">
           <h4 className="text-sm font-medium text-slate-600 mb-2">

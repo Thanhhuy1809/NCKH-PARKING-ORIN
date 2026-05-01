@@ -1,5 +1,6 @@
 const { DataTypes } = require("sequelize");
 const { sequelize } = require("../config/database");
+const ParkingSession = require("./ParkingSession.model");
 
 const Payment = sequelize.define(
   "Payment",
@@ -109,5 +110,10 @@ const Payment = sequelize.define(
     ],
   },
 );
+
+Payment.belongsTo(ParkingSession, {
+  foreignKey: "session_id",
+  as: "session",
+});
 
 module.exports = Payment;

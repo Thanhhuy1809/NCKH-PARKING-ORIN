@@ -386,11 +386,17 @@ export const ParkingProvider = ({ children, toast }) => {
             5000,
           );
 
-          // Play sound (optional)
+          // Phát âm báo bằng Web Audio API (không cần file mp3 external)
           try {
-            const audio = new Audio("/sounds/notification.mp3");
-            audio.volume = 0.3;
-            audio.play().catch(() => {}); // Ignore if no permission
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.frequency.value = 440;
+            gain.gain.value = 0.15;
+            osc.start();
+            osc.stop(ctx.currentTime + 0.2);
           } catch (e) {}
         } else if (type === "VEHICLE_EXIT" && session) {
           const cameraName = camera_id?.includes("EXIT")

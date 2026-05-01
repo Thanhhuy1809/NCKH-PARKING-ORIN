@@ -27,4 +27,7 @@ router.post("/collect-debt", paymentController.collectDebt);
 // [7] Đánh dấu xe nợ
 router.post("/mark-unpaid", paymentController.markAsUnpaid);
 
+// [8] Tải biên lai (PDF)
+router.get("/:id/receipt", paymentController.downloadReceipt);
+
 module.exports = router;

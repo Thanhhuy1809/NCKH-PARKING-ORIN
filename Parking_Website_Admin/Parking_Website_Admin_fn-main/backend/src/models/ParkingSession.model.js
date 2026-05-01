@@ -72,6 +72,17 @@ const ParkingSession = sequelize.define(
       type: DataTypes.STRING(255),
       allowNull: true,
     },
+
+    image_url_out: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+    },
+
+    reservation_id: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      defaultValue: null,
+    },
   },
   {
     tableName: "parking_sessions",

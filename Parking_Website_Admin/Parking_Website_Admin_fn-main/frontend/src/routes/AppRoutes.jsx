@@ -6,6 +6,7 @@ import Sidebar from "@/components/common/Sidebar";
 
 // Pages
 import Login from "@/pages/Login";
+import ChangePassword from "@/pages/ChangePassword";
 import Dashboard from "@/pages/Dashboard";
 import ActiveParking from "@/pages/ActiveParking";
 import ParkingOccupancy from "@/pages/ParkingOccupancy";
@@ -30,6 +31,16 @@ const AppRoutes = () => {
       {/* Public routes */}
       <Route path="/" element={<Login />} />
       <Route path="/login" element={<Login />} />
+
+      {/* Đổi mật khẩu — protected nhưng không có sidebar */}
+      <Route
+        path="/change-password"
+        element={
+          <PrivateRoute>
+            <ChangePassword />
+          </PrivateRoute>
+        }
+      />
 
       {/* Protected routes with layout */}
       <Route

@@ -257,7 +257,7 @@ const collectPaidTransactions = async (dateStr = "") => {
       payment_status: payment.status,
       paid_at: payment.paid_at || payment.created_at,
       license_plate: reservation.license_plate,
-      vehicle_type: "other",
+      vehicle_type: reservation.vehicle_type || "other",
       time_in: start,
       time_out: end,
       amount: parseFloat(payment.amount || reservation.estimated_fee || 0),
@@ -300,7 +300,7 @@ class ReportController {
       if (error?.statusCode) {
         return res.status(error.statusCode).json({
           success: false,
-          message: error.message,
+          message: process.env.NODE_ENV === "production" ? "Lỗi hệ thống" : error.message,
         });
       }
 
@@ -308,7 +308,7 @@ class ReportController {
       return res.status(500).json({
         success: false,
         message: "Lỗi lấy danh sách giao dịch đã thanh toán",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -539,7 +539,7 @@ class ReportController {
       if (error?.statusCode) {
         return res.status(error.statusCode).json({
           success: false,
-          message: error.message,
+          message: process.env.NODE_ENV === "production" ? "Lỗi hệ thống" : error.message,
         });
       }
 
@@ -547,7 +547,7 @@ class ReportController {
       res.status(500).json({
         success: false,
         message: "Lỗi xuất file Excel",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -589,7 +589,7 @@ class ReportController {
         },
       });
     } catch (error) {
-      return res.status(500).json({ success: false, message: error.message });
+      return res.status(500).json({ success: false, message: process.env.NODE_ENV === "production" ? "Lỗi hệ thống" : error.message });
     }
   }
 }

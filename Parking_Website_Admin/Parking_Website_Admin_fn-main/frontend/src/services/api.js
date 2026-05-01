@@ -2,11 +2,13 @@ import axios from "axios";
 import { API_BASE_URL, STORAGE_KEYS, ERROR_MESSAGES } from "@/utils/constants";
 
 /**
- * Create axios instance with base configuration
+ * Create axios instance with base configuration.
+ * withCredentials: true — cho phép gửi/nhận httpOnly cookie từ backend.
  */
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 30000,
+  withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
@@ -14,16 +16,11 @@ const api = axios.create({
 
 /**
  * Request interceptor
- * Add admin authorization token to requests
+ * Cookie được browser tự gửi kèm (withCredentials: true).
+ * Không cần đính token thủ công vào header nữa.
  */
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
-
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-
     // Log request in development
     if (import.meta.env.DEV) {
       console.log("API Request:", {
@@ -66,7 +63,7 @@ api.interceptors.response.use(
 
       switch (status) {
         case 401:
-          localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+          // Token hết hạn hoặc không hợp lệ → redirect login
           localStorage.removeItem(STORAGE_KEYS.USER_INFO);
           window.location.href = "/login";
           return Promise.reject({
@@ -226,35 +223,21 @@ export const apiHelper = {
 };
 
 /**
- * Set authorization token
- * @param {string} token - JWT token
+ * Clear stored user info on logout.
+ * Cookie (admin_token) được clear bởi backend qua POST /admin/logout.
  */
-export const setAuthToken = (token) => {
-  if (token) {
-    api.defaults.headers.common["Authorization"] = `Bearer ${token}`;
-    localStorage.setItem(STORAGE_KEYS.AUTH_TOKEN, token);
-  } else {
-    delete api.defaults.headers.common["Authorization"];
-    localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
-  }
-};
-
-/**
- * Clear authorization token
- */
-export const clearAuthToken = () => {
-  delete api.defaults.headers.common["Authorization"];
-  localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
+export const clearAuthData = () => {
   localStorage.removeItem(STORAGE_KEYS.USER_INFO);
 };
 
 /**
- * Check if user is authenticated
- * @returns {boolean} True if authenticated
+ * Check if user info exists (authentication check).
+ * Token thực sự nằm trong httpOnly cookie — JS không đọc được.
+ * Chỉ check user info để biết UI state.
  */
-export const isAuthenticated = () => {
-  const token = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
-  return !!token;
+export const hasUserSession = () => {
+  const userInfo = localStorage.getItem(STORAGE_KEYS.USER_INFO);
+  return !!userInfo;
 };
 
 export default api;

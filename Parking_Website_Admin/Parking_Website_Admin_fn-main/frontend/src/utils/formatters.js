@@ -5,7 +5,7 @@ import {
   differenceInMinutes,
 } from "date-fns";
 import { vi } from "date-fns/locale";
-import { PRICING, VEHICLE_TYPE_LABELS, VEHICLE_TYPE_ICONS } from "./constants";
+import { PRICING, VEHICLE_TYPE_LABELS } from "./constants";
 
 /**
  * Format currency to Vietnamese Dong

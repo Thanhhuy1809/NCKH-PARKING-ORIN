@@ -36,6 +36,10 @@ const Admin = sequelize.define(
       type: DataTypes.BOOLEAN,
       defaultValue: true,
     },
+    must_change_password: {
+      type: DataTypes.BOOLEAN,
+      defaultValue: false,
+    },
     created_at: {
       type: DataTypes.DATE,
       defaultValue: DataTypes.NOW,

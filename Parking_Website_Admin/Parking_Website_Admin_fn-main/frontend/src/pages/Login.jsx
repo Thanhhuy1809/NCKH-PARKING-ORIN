@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { APP_NAME, COMPANY_NAME, DEMO_CREDENTIALS } from "@/utils/constants";
+import { APP_NAME, COMPANY_NAME } from "@/utils/constants";
 import { validateUsername, validatePassword } from "@/utils/validators";
 
 const Login = () => {
@@ -70,7 +70,15 @@ const Login = () => {
       const result = await login(formData.username, formData.password);
 
       if (result.success) {
-        navigate("/dashboard", { replace: true });
+        if (result.must_change_password) {
+          // Force đổi mật khẩu mặc định trước khi vào dashboard
+          navigate("/change-password", {
+            replace: true,
+            state: { forced: true },
+          });
+        } else {
+          navigate("/dashboard", { replace: true });
+        }
       } else {
         setLoginError(result.message);
       }
@@ -176,7 +184,7 @@ const Login = () => {
 
         {/* Footer */}
         <div className="mt-6 text-center text-slate-500 text-xs">
-          <p>© 2024 Smart Parking System. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} Smart Parking System. All rights reserved.</p>
         </div>
       </div>
     </div>

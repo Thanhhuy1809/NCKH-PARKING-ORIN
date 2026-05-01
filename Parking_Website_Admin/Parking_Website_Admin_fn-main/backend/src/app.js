@@ -1,5 +1,8 @@
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
+const cookieParser = require("cookie-parser");
 const path = require("path");
 const fs = require("fs");
 require("dotenv").config();
@@ -20,10 +23,45 @@ const app = express();
 
 // ========== MIDDLEWARE ==========
 
-// Parse JSON trước - PHẢI đứng trước mọi middleware khác đọc body
-app.use(cors());
+// HTTP security headers (X-Frame-Options, HSTS, CSP, etc.)
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: "cross-origin" }, // cho phép load ảnh từ /uploads
+}));
+
+// CORS — đồng bộ với start.js, hỗ trợ multi-origin
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || "http://localhost:5173")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Cho phép request không có origin (mobile app, Postman, server-to-server)
+      if (!origin) return callback(null, true);
+      // Cho phép tất cả các cổng localhost (dùng cho Flutter Web)
+      if (origin.startsWith("http://localhost:")) return callback(null, true);
+      if (allowedOrigins.includes(origin)) return callback(null, true);
+      callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
+    credentials: true,
+  }),
+);
+app.use(cookieParser());
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+
+// Rate limiting — chống brute-force login
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 phút
+  max: 10, // tối đa 10 lần thử login / 15 phút / IP
+  message: {
+    success: false,
+    message: "Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau 15 phút.",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 // [DEBUG] Log webhook/external requests - đứng SAU express.json() để đọc req.body
 app.use((req, res, next) => {
@@ -62,6 +100,8 @@ app.get("/api/health", (req, res) => {
 });
 
 // Admin routes - /api/admin/*
+// Rate limit chỉ áp dụng cho route login
+app.use("/api/admin/login", loginLimiter);
 app.use("/api/admin", adminRoutes);
 
 // Mobile user auth routes - /api/auth/*
@@ -108,10 +148,11 @@ app.use((req, res) => {
 // Error handler
 app.use((err, req, res, next) => {
   console.error(" Error:", err);
+  const isProduction = process.env.NODE_ENV === "production";
   res.status(err.status || 500).json({
     success: false,
-    message: err.message || "Internal server error",
-    error: process.env.NODE_ENV === "development" ? err : {},
+    message: isProduction ? "Lỗi hệ thống" : (err.message || "Internal server error"),
+    error: isProduction ? undefined : err,
   });
 });
 

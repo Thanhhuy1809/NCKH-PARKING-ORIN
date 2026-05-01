@@ -81,7 +81,7 @@ async function createAdmin() {
 
     console.log("\n--- Thông tin đăng nhập admin ---");
     console.log(`Username: ${DEFAULT_ADMIN.username}`);
-    console.log(`Password: ${DEFAULT_ADMIN.password}`);
+    console.log("Password: *** (xem trong script hoặc .env)");
     console.log("--------------------------------\n");
   } catch (error) {
     console.error("Lỗi:", error.message);

@@ -21,25 +21,35 @@ extern "C" bool NvDsInferParseYoloV8(
     const NvDsInferLayerInfo &output = outputLayersInfo[0];
     const float *data = (const float *)output.buffer;
 
-    int dim0 = output.inferDims.d[0];
-    int dim1 = output.inferDims.d[1];
+    int num_dims = output.inferDims.numDims;
+    int dim_a, dim_b;
+    
+    if (num_dims == 3) {
+        // [1, C, N] or [1, N, C]
+        dim_a = output.inferDims.d[1];
+        dim_b = output.inferDims.d[2];
+    } else {
+        // [C, N] or [N, C]
+        dim_a = output.inferDims.d[0];
+        dim_b = output.inferDims.d[1];
+    }
     
     int num_channels, num_boxes;
     bool transposed;
     
-    if (dim0 == 4 + NUM_CLASSES) {
-        num_channels = dim0;
-        num_boxes = dim1;
-        transposed = true;
-    } else if (dim1 == 4 + NUM_CLASSES) {
-        num_boxes = dim0;
-        num_channels = dim1;
-        transposed = false;
+    // In YOLOv8, usually one dimension is small (channels) and the other is large (boxes).
+    if (dim_a > dim_b) {
+        num_boxes = dim_a;
+        num_channels = dim_b;
+        transposed = false; 
     } else {
-        num_channels = dim0;
-        num_boxes = dim1;
+        num_channels = dim_a;
+        num_boxes = dim_b;
         transposed = true;
     }
+    
+    int num_classes_dynamic = num_channels - 4;
+    if (num_classes_dynamic <= 0) return true;
 
     float threshold = CONF_THRESHOLD;
 
@@ -48,7 +58,7 @@ extern "C" bool NvDsInferParseYoloV8(
         int class_id = -1;
         float max_conf = 0.0f;
 
-        for (int c = 0; c < NUM_CLASSES; c++)
+        for (int c = 0; c < num_classes_dynamic; c++)
         {
             float cls_conf;
             if (transposed) {
@@ -82,6 +92,7 @@ extern "C" bool NvDsInferParseYoloV8(
 
         float left, top, width, height;
         
+        // Handle normalized vs absolute coords
         if (cx <= 1.0f && cy <= 1.0f && w <= 1.0f && h <= 1.0f) {
             left = (cx - w / 2.0f) * networkInfo.width;
             top  = (cy - h / 2.0f) * networkInfo.height;
@@ -94,12 +105,13 @@ extern "C" bool NvDsInferParseYoloV8(
             height = h;
         }
 
+        // Clamp and NaN/Inf protection
         left = std::max(0.0f, left);
         top = std::max(0.0f, top);
         width = std::min(width, (float)networkInfo.width - left);
         height = std::min(height, (float)networkInfo.height - top);
 
-        if (width <= 0 || height <= 0)
+        if (width <= 0 || height <= 0 || std::isnan(left) || std::isnan(top) || std::isnan(width) || std::isnan(height) || std::isinf(left) || std::isinf(top) || std::isinf(width) || std::isinf(height))
             continue;
 
         NvDsInferObjectDetectionInfo obj;
@@ -115,6 +127,3 @@ extern "C" bool NvDsInferParseYoloV8(
 
     return true;
 }
-
-
-

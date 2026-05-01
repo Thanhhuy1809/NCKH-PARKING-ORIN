@@ -121,7 +121,7 @@ router.post("/sepay", verifySePayApiKey, async (req, res) => {
   } catch (error) {
     console.error("[ERROR][Webhook] Unhandled error:", error);
     // Vẫn trả 200 để SePay không retry liên tục với lỗi nghiêm trọng
-    return res.status(200).json({ success: false, message: error.message });
+    return res.status(200).json({ success: false, message: process.env.NODE_ENV === "production" ? "Internal error" : error.message });
   }
 });
 

@@ -1,12 +1,30 @@
 const jwt = require("jsonwebtoken");
 const { errorResponse } = require("../utils/response");
+const { JWT_SECRET } = require("../config/auth");
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-this";
+/**
+ * Trích xuất JWT token từ request.
+ * Ưu tiên: httpOnly cookie (web dashboard) → Authorization header (mobile app).
+ */
+const extractToken = (req) => {
+  // 1. httpOnly cookie (set bởi admin login endpoint)
+  if (req.cookies?.admin_token) {
+    return req.cookies.admin_token;
+  }
+
+  // 2. Authorization: Bearer <token> (mobile app / legacy)
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer ")) {
+    return authHeader.slice(7);
+  }
+
+  return null;
+};
 
 // Middleware xác thực admin
 const authenticateAdmin = (req, res, next) => {
   try {
-    const token = req.headers.authorization?.replace("Bearer ", "");
+    const token = extractToken(req);
 
     if (!token) {
       return errorResponse(res, "Vui lòng đăng nhập", 401);
@@ -31,10 +49,10 @@ const authenticateAdmin = (req, res, next) => {
   }
 };
 
-// Middleware xác thực cả admin và user
+// Middleware xác thực cả admin và user (mobile + web)
 const authenticate = (req, res, next) => {
   try {
-    const token = req.headers.authorization?.replace("Bearer ", "");
+    const token = extractToken(req);
 
     if (!token) {
       return errorResponse(res, "Vui lòng đăng nhập", 401);

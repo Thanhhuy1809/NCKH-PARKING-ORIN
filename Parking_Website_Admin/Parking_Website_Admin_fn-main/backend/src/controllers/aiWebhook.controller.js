@@ -3,6 +3,7 @@ const ParkingReservation = require("../models/ParkingReservation.model");
 const { Op } = require("sequelize");
 const fs = require("fs");
 const path = require("path");
+const { calculateFeeByTime } = require("../utils/feeCalculator");
 
 function normalizePlate(input) {
   return String(input || "")
@@ -91,37 +92,7 @@ async function findActiveReservationByPlate(plateInput) {
   return null;
 }
 
-function calculateParkingFee(vehicleType, timeIn, timeOut) {
-  const durationMs = timeOut - timeIn;
-  const durationHours = durationMs / (1000 * 60 * 60);
 
-  // Bảng giá
-  const pricing = {
-    car: { base: 10000, perBlock: 5000 },
-    motorcycle: { base: 5000, perBlock: 2000 },
-    motorbike: { base: 5000, perBlock: 2000 },
-    bicycle: { base: 2000, perBlock: 1000 },
-    truck: { base: 20000, perBlock: 10000 },
-    bus: { base: 30000, perBlock: 15000 },
-    other: { base: 10000, perBlock: 5000 },
-  };
-
-  const price = pricing[vehicleType] || pricing.car;
-  const blockSize = 2; // 2 giờ / block
-
-  const blocks = Math.ceil(durationHours / blockSize);
-  let amount = price.base;
-  if (blocks > 1) {
-    amount += (blocks - 1) * price.perBlock;
-  }
-
-  return {
-    duration: durationHours.toFixed(2),
-    blocks: blocks,
-    amount: amount,
-    currency: "VND",
-  };
-}
 
 // Chỉ lưu cảnh OCR đủ tốt
 const OCR_MIN_CONF = 0.55;
@@ -231,6 +202,7 @@ class AIWebhookController {
         source: "ai_camera",
         camera_id: camera_id || null,
         image_url: savedImageUrl,
+        reservation_id: matchedReservation ? matchedReservation.id : null,
       });
 
       console.log(
@@ -274,7 +246,7 @@ class AIWebhookController {
       return res.status(500).json({
         success: false,
         message: "Lỗi xử lý xe vào",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -285,7 +257,23 @@ class AIWebhookController {
    */
   async vehicleExit(req, res) {
     try {
-      const { license_plate, camera_id, timestamp } = req.body;
+      const { license_plate, camera_id, timestamp, image_url, image_base64 } = req.body;
+
+      // Lưu ảnh base64 từ Jetson vào file
+      let savedImageUrlOut = image_url || null;
+      if (image_base64) {
+        try {
+          const uploadsDir = path.join(__dirname, "..", "..", "uploads");
+          if (!fs.existsSync(uploadsDir))
+            fs.mkdirSync(uploadsDir, { recursive: true });
+          const fname = `plate_out_${Date.now()}.jpg`;
+          const fpath = path.join(uploadsDir, fname);
+          fs.writeFileSync(fpath, Buffer.from(image_base64, "base64"));
+          savedImageUrlOut = `/uploads/${fname}`;
+        } catch (e) {
+          console.error("[AI] Save exit image error:", e.message);
+        }
+      }
 
       // Validate
       if (!license_plate) {
@@ -315,18 +303,34 @@ class AIWebhookController {
       const timeIn = new Date(session.time_in);
 
       // Tính phí
-      const parkingFee = calculateParkingFee(
+      const parkingFee = calculateFeeByTime(
         session.vehicle_type,
         timeIn,
         timeOut,
       );
 
+      // Xử lý trừ tiền nếu đã đặt chỗ và thanh toán trước
+      if (session.reservation_id) {
+        const ReservationPayment = require("../models/ReservationPayment.model");
+        const resPayment = await ReservationPayment.findOne({
+          where: { reservation_id: session.reservation_id, status: "paid" }
+        });
+        if (resPayment) {
+          // Trừ đi số tiền đã thanh toán cho đặt chỗ
+          parkingFee.amount = Math.max(0, parkingFee.amount - parseFloat(resPayment.amount));
+        }
+      }
+
+      const nextStatus = parkingFee.amount > 0 ? "WAIT_PAYMENT" : "PAID";
+      const nextPaymentStatus = parkingFee.amount > 0 ? "pending" : "paid";
+
       // Cập nhật session
       await session.update({
         time_out: timeOut,
         amount: parkingFee.amount,
-        status: "WAIT_PAYMENT",
-        payment_status: "pending",
+        status: nextStatus,
+        payment_status: nextPaymentStatus,
+        image_url_out: savedImageUrlOut,
       });
 
       console.log(
@@ -359,7 +363,7 @@ class AIWebhookController {
       return res.status(500).json({
         success: false,
         message: "Lỗi xử lý xe ra",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -407,7 +411,7 @@ class AIWebhookController {
       console.error("Get stats error:", error);
       return res.status(500).json({
         success: false,
-        message: error.message,
+        message: process.env.NODE_ENV === "production" ? "Lỗi hệ thống" : error.message,
       });
     }
   }

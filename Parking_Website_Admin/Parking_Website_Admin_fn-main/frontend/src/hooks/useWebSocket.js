@@ -1,6 +1,6 @@
 import { useEffect, useRef, useCallback, useState } from "react";
 import { io } from "socket.io-client";
-import { WS_URL, WS_EVENTS, STORAGE_KEYS } from "@/utils/constants";
+import { WS_URL, WS_EVENTS } from "@/utils/constants";
 
 /**
  * Custom hook for WebSocket connection
@@ -77,14 +77,9 @@ export const useWebSocket = (onSessionUpdate, onPaymentReceived) => {
     }
 
     try {
-      // Get auth token
-      const token = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
-
-      // Create socket connection
+      // Socket.IO gửi cookie tự động qua withCredentials
       socketRef.current = io(WS_URL, {
-        auth: {
-          token,
-        },
+        withCredentials: true,
         transports: ["websocket", "polling"],
         reconnection: true,
         reconnectionDelay: 1000,

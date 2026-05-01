@@ -5,6 +5,7 @@ require("dotenv").config({
 const { sequelize } = require("../config/database");
 const ParkingSession = require("../models/ParkingSession.model");
 const Admin = require("../models/Admin.model");
+const OtpCode = require("../models/OtpCode.model");
 
 async function initDatabase() {
   try {
@@ -31,6 +32,7 @@ async function initDatabase() {
         email: "admin@parking.local",
         role: "admin",
         is_active: true,
+        must_change_password: true,
       },
       {
         username: "manager",
@@ -39,6 +41,7 @@ async function initDatabase() {
         email: "manager@parking.local",
         role: "manager",
         is_active: true,
+        must_change_password: true,
       },
     ];
 
@@ -48,8 +51,8 @@ async function initDatabase() {
     }
 
     console.log("\n 📝 Test Admin Accounts:");
-    console.log("   1. Username: admin | Password: admin123");
-    console.log("   2. Username: manager | Password: manager123");
+    console.log("   1. Username: admin (yêu cầu đổi MK khi đăng nhập)");
+    console.log("   2. Username: manager (yêu cầu đổi MK khi đăng nhập)");
 
     // Xóa dữ liệu cũ (optional)
     await ParkingSession.destroy({ where: {} });

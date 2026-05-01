@@ -4,8 +4,30 @@ const parkingController = require("../controllers/parkingSession.controller");
 const ReservationController = require("../controllers/reservation.controller");
 const ReservationPaymentController = require("../controllers/reservationPayment.controller");
 const { authenticate, authenticateAdmin } = require("../middlewares/auth");
+const {
+  PRICING,
+  MIN_FEE,
+  MONTHLY_PRICING,
+  MONTHLY_DAYS,
+} = require("../utils/feeCalculator");
 
 // ========== ROUTES ==========
+
+// GET /api/parking/pricing — Bảng giá gửi xe (public, dùng cho cả web + app)
+router.get("/pricing", (req, res) => {
+  res.json({
+    success: true,
+    data: {
+      pricing: PRICING,
+      min_fee: MIN_FEE,
+      monthly_pricing: MONTHLY_PRICING,
+      monthly_days: MONTHLY_DAYS,
+      block_minutes: 30,
+      first_hour_minutes: 60,
+      currency: "VND",
+    },
+  });
+});
 
 // GET /api/parking/sessions - Lấy tất cả sessions
 router.get("/sessions", parkingController.getAllSessions);
@@ -41,6 +63,20 @@ router.post(
   "/reservations",
   authenticate,
   ReservationController.createReservation,
+);
+
+// POST /api/parking/reservations/:id/extend - App gia hạn xe
+router.post(
+  "/reservations/:id/extend",
+  authenticate,
+  ReservationController.extendReservation,
+);
+
+// GET /api/parking/overtime - App danh sách xe quá giờ
+router.get(
+  "/overtime",
+  authenticate,
+  ReservationController.listOvertime,
 );
 
 // GET /api/parking/reservations - Web xem danh sách đặt chỗ

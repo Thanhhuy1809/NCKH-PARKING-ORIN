@@ -9,7 +9,6 @@ import {
   formatTime,
   formatCurrency,
   calculateDuration,
-  calculateParkingFee,
   getVehicleTypeDisplay,
 } from "@/utils/formatters";
 import { validatePlateNumber, validateVehicleType } from "@/utils/validators";
@@ -322,30 +321,31 @@ const ActiveParking = () => {
     const rawAmount = qrData?.amount || currentSession?.amount || 0;
     const amount = Math.round(parseFloat(rawAmount)); // Chuẩn hóa thành số nguyên
     const plate = currentSession.license_plate || currentSession.plate_number;
-
+    
     const input = window.prompt(
-      `Thu tiền mặt xe ${plate}\nNhập số tiền đã thu (đúng ${new Intl.NumberFormat("vi-VN").format(amount)}đ) để xác nhận:`,
+      `Thu tiền mặt xe ${plate}\nNhập số tiền đã thu (đúng ${new Intl.NumberFormat("vi-VN").format(amount)}đ) để xác nhận:`
     );
+    
     if (input === null) return; // bấm Cancel
-
-    const inputAmount = parseInt(input.replace(/[^0-9]/g, ""), 10);
-    if (isNaN(inputAmount) || inputAmount !== amount) {
-      alert(
-        `Số tiền không khớp!\nCần nhập đúng: ${new Intl.NumberFormat("vi-VN").format(amount)}\nBạn nhập: ${input}`,
-      );
+    
+    const inputNumber = parseInt(input.replace(/\D/g, ""));
+    if (inputNumber !== amount) {
+      alert(`Số tiền không khớp! Cần thu đúng ${new Intl.NumberFormat("vi-VN").format(amount)}đ.`);
       return;
     }
 
     try {
-      const sessionId =
-        currentSession.id || currentSession._id || currentSession.data?.id;
+      const sessionId = currentSession.id || currentSession._id;
       const result = await paymentService.confirmPayment(sessionId);
-
+      
       if (result.success) {
         stopPaymentPolling();
+        stopTimer();
         setShowCheckoutModal(false);
         setCurrentSession(null);
         setQrData(null);
+        setPaymentStatus("pending");
+        setPaidPaymentData(null);
         await refreshData();
       } else {
         alert(result.message);
@@ -471,7 +471,8 @@ const ActiveParking = () => {
             >
               <option value={VEHICLE_TYPES.CAR}>Ô tô</option>
               <option value={VEHICLE_TYPES.MOTORBIKE}>Xe máy</option>
-              <option value={VEHICLE_TYPES.BICYCLE}>Xe đạp</option>
+              <option value={VEHICLE_TYPES.BUS}>Xe bus</option>
+              <option value={VEHICLE_TYPES.TRUCK}>Xe tải</option>
             </select>
             {addFormErrors.vehicle_type && (
               <p className="mt-1 text-sm text-red-600">

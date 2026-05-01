@@ -1,5 +1,13 @@
 import { apiHelper } from "./api";
 
+const unwrapApiData = (response) => {
+  const payload = response?.data;
+  if (payload && Object.prototype.hasOwnProperty.call(payload, "data")) {
+    return payload.data;
+  }
+  return payload;
+};
+
 /**
  * Parking Service
  * Handles all parking session related operations
@@ -15,15 +23,10 @@ class ParkingService {
       // Lấy tối đa 500 sessions để tránh mất dữ liệu do phân trang
       const queryParams = { limit: 500, ...params };
       const response = await apiHelper.get("/parking/sessions", queryParams);
-      console.log("getAllSessions response:", response);
-
-      // Backend trả: { success, data, pagination }
-      // Axios wraps nó trong response.data
-      const apiData = response.data || response;
-
+      const apiData = unwrapApiData(response);
       return {
         success: true,
-        data: apiData.data || [], // Lấy .data từ response
+        data: Array.isArray(apiData) ? apiData : [],
       };
     } catch (error) {
       console.error("Get all sessions error:", error);
@@ -44,7 +47,7 @@ class ParkingService {
       const response = await apiHelper.get(`/parking/sessions/${sessionId}`);
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
       };
     } catch (error) {
       console.error("Get session error:", error);
@@ -64,9 +67,10 @@ class ParkingService {
       const response = await apiHelper.get("/parking/sessions", {
         status: "IN_PARKING",
       });
+      const data = unwrapApiData(response);
       return {
         success: true,
-        data: response.data,
+        data: Array.isArray(data) ? data : [],
       };
     } catch (error) {
       console.error("Get active sessions error:", error);
@@ -93,9 +97,10 @@ class ParkingService {
       }
 
       const response = await apiHelper.get("/parking/sessions", params);
+      const data = unwrapApiData(response);
       return {
         success: true,
-        data: response.data,
+        data: Array.isArray(data) ? data : [],
       };
     } catch (error) {
       console.error("Get paid sessions error:", error);
@@ -115,9 +120,10 @@ class ParkingService {
       const response = await apiHelper.get("/parking/sessions", {
         status: "DEBT,UNPAID",
       });
+      const data = unwrapApiData(response);
       return {
         success: true,
-        data: response.data,
+        data: Array.isArray(data) ? data : [],
       };
     } catch (error) {
       console.error("Get debt sessions error:", error);
@@ -230,12 +236,14 @@ class ParkingService {
    */
   async searchByPlate(plateNumber) {
     try {
-      const response = await apiHelper.get("/parking/sessions/search", {
-        plate: plateNumber,
+      const response = await apiHelper.get("/parking/sessions", {
+        license_plate: plateNumber,
+        limit: 100,
       });
+      const data = unwrapApiData(response);
       return {
         success: true,
-        data: response.data,
+        data: Array.isArray(data) ? data : [],
       };
     } catch (error) {
       console.error("Search by plate error:", error);
@@ -253,11 +261,10 @@ class ParkingService {
    */
   async getStatistics(date = null) {
     try {
-      const params = date ? { date } : {};
-      const response = await apiHelper.get("/parking/statistics", params);
+      const response = await apiHelper.get("/parking/sessions/stats");
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
       };
     } catch (error) {
       console.error("Get statistics error:", error);
@@ -282,7 +289,7 @@ class ParkingService {
       });
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
       };
     } catch (error) {
       console.error("Get revenue report error:", error);
@@ -303,7 +310,7 @@ class ParkingService {
       const response = await apiHelper.post("/parking/calculate-fee", params);
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
       };
     } catch (error) {
       console.error("Calculate fee error:", error);
@@ -324,7 +331,7 @@ class ParkingService {
       const response = await apiHelper.get(`/parking/history/${plateNumber}`);
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
       };
     } catch (error) {
       console.error("Get vehicle history error:", error);

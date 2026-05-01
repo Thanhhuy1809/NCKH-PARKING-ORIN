@@ -1,20 +1,6 @@
 const ParkingSession = require("../models/ParkingSession.model");
 const { Op } = require("sequelize");
-
-function calculateParkingFee(minutes, vehicleType) {
-  const prices = {
-    motorcycle: { first_hour: 5000, per_30min: 2000 },
-    car: { first_hour: 10000, per_30min: 5000 },
-    truck: { first_hour: 20000, per_30min: 10000 },
-    bus: { first_hour: 30000, per_30min: 15000 },
-    other: { first_hour: 15000, per_30min: 7000 },
-  };
-  const price = prices[vehicleType] || prices.car;
-  if (minutes <= 15) return 2000; // Phí tối thiểu khi vào bãi
-  if (minutes <= 60) return price.first_hour;
-  const blocks = Math.ceil((minutes - 60) / 30);
-  return price.first_hour + blocks * price.per_30min;
-}
+const { calculateFeeByMinutes } = require("../utils/feeCalculator");
 
 class ParkingSessionController {
   // [1] Lấy tất cả sessions
@@ -29,6 +15,28 @@ class ParkingSessionController {
         order = "DESC",
       } = req.query;
 
+      const allowedSortFields = new Set([
+        "id",
+        "license_plate",
+        "vehicle_type",
+        "time_in",
+        "time_out",
+        "status",
+        "payment_status",
+        "amount",
+        "source",
+        "camera_id",
+      ]);
+
+      const sortField = allowedSortFields.has(sort_by)
+        ? sort_by
+        : "time_in";
+      const sortOrder = (order || "DESC").toString().toUpperCase() === "ASC"
+        ? "ASC"
+        : "DESC";
+      const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 500);
+      const parsedPage = Math.max(parseInt(page, 10) || 1, 1);
+
       // Xây dựng điều kiện where
       const where = {};
       if (status) {
@@ -40,17 +48,19 @@ class ParkingSessionController {
           statusList.length > 1 ? { [Op.in]: statusList } : statusList[0];
       }
       if (license_plate) {
-        where.license_plate = { [Op.like]: `%${license_plate}%` };
+        where.license_plate = {
+          [Op.like]: `%${license_plate.toString().toUpperCase()}%`,
+        };
       }
 
       // Phân trang
-      const offset = (parseInt(page) - 1) * parseInt(limit);
+      const offset = (parsedPage - 1) * parsedLimit;
 
       // Lấy dữ liệu
       const { count, rows } = await ParkingSession.findAndCountAll({
         where,
-        order: [[sort_by, order.toUpperCase()]],
-        limit: parseInt(limit),
+        order: [[sortField, sortOrder]],
+        limit: parsedLimit,
         offset: parseInt(offset),
       });
 
@@ -58,10 +68,10 @@ class ParkingSessionController {
         success: true,
         data: rows,
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page: parsedPage,
+          limit: parsedLimit,
           total: count,
-          total_pages: Math.ceil(count / parseInt(limit)),
+          total_pages: Math.ceil(count / parsedLimit),
         },
       });
     } catch (error) {
@@ -69,7 +79,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi lấy danh sách xe",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -92,7 +102,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi lấy danh sách xe đang gửi",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -119,7 +129,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi lấy chi tiết xe",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -173,7 +183,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi tạo session",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -191,7 +201,26 @@ class ParkingSessionController {
         });
       }
 
-      await session.update(req.body);
+      // Chỉ cho phép cập nhật các field an toàn.
+      // Các field nhạy cảm (status, payment_status, amount) chỉ được thay đổi
+      // qua luồng checkout/payment riêng.
+      const ALLOWED_FIELDS = ["license_plate", "vehicle_type", "camera_id"];
+      const updates = {};
+
+      for (const field of ALLOWED_FIELDS) {
+        if (req.body[field] !== undefined) {
+          updates[field] = req.body[field];
+        }
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Không có dữ liệu hợp lệ để cập nhật",
+        });
+      }
+
+      await session.update(updates);
 
       res.json({
         success: true,
@@ -203,7 +232,6 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi cập nhật",
-        error: error.message,
       });
     }
   }
@@ -232,7 +260,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi xóa",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -262,7 +290,7 @@ class ParkingSessionController {
       const time_in = new Date(session.time_in);
       const minutes = Math.floor((time_out - time_in) / (1000 * 60));
 
-      const amount = calculateParkingFee(minutes, session.vehicle_type);
+      const amount = calculateFeeByMinutes(minutes, session.vehicle_type);
 
       // Cập nhật
       await session.update({
@@ -288,7 +316,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi tính phí",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -330,7 +358,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi thanh toán",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -372,7 +400,7 @@ class ParkingSessionController {
       res.status(500).json({
         success: false,
         message: "Lỗi lấy thống kê",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }

@@ -1,5 +1,14 @@
 import { apiHelper } from "./api";
 
+const unwrapPayload = (response) => response?.data;
+const unwrapApiData = (response) => {
+  const payload = response?.data;
+  if (payload && Object.prototype.hasOwnProperty.call(payload, "data")) {
+    return payload.data;
+  }
+  return payload;
+};
+
 /**
  * Payment Service
  * Handles all payment related operations
@@ -15,8 +24,7 @@ class PaymentService {
       const response = await apiHelper.post(`/payment/create`, {
         session_id: sessionId,
       });
-      // response.data = { success, message, data: { qr_code_url, payment_code, ... } }
-      const innerData = response.data?.data || response.data;
+      const innerData = unwrapApiData(response);
       return {
         success: true,
         data: innerData,
@@ -44,7 +52,7 @@ class PaymentService {
       const response = await apiHelper.get(`/payment/status/${paymentCode}`);
       return {
         success: true,
-        data: response,
+        data: unwrapPayload(response),
       };
     } catch (error) {
       console.error("Check status error:", error);
@@ -67,7 +75,7 @@ class PaymentService {
       });
       return {
         success: true,
-        data: response,
+        data: unwrapPayload(response),
       };
     } catch (error) {
       console.error("Verify payment error:", error);
@@ -89,7 +97,9 @@ class PaymentService {
       const response = await apiHelper.get(`/payment/list?${params}`);
       return {
         success: true,
-        data: response.data || [],
+        data: Array.isArray(unwrapApiData(response))
+          ? unwrapApiData(response)
+          : [],
       };
     } catch (error) {
       console.error("Get payments error:", error);
@@ -106,12 +116,12 @@ class PaymentService {
    * @param {string} sessionId - Parking session ID
    * @returns {Promise<object>} Payment status
    */
-  async checkPaymentStatus(sessionId) {
+  async checkPaymentStatus(paymentCode) {
     try {
-      const response = await apiHelper.get(`/payment/status/${sessionId}`);
+      const response = await apiHelper.get(`/payment/status/${paymentCode}`);
       return {
         success: true,
-        data: response.data,
+        data: unwrapPayload(response),
       };
     } catch (error) {
       console.error("Check payment status error:", error);
@@ -134,7 +144,7 @@ class PaymentService {
       });
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
         message: "Xác nhận thanh toán thành công",
       };
     } catch (error) {
@@ -158,7 +168,7 @@ class PaymentService {
       });
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
         message: "Đã đánh dấu xe nợ",
       };
     } catch (error) {
@@ -184,7 +194,7 @@ class PaymentService {
       });
       return {
         success: true,
-        data: response.data,
+        data: unwrapApiData(response),
         message: "Thu nợ thành công",
       };
     } catch (error) {
@@ -203,10 +213,12 @@ class PaymentService {
    */
   async getAllPayments(params = {}) {
     try {
-      const response = await apiHelper.get("/payment", params);
+      const response = await apiHelper.get("/payment/list", params);
       return {
         success: true,
-        data: response.data,
+        data: Array.isArray(unwrapApiData(response))
+          ? unwrapApiData(response)
+          : [],
       };
     } catch (error) {
       console.error("Get all payments error:", error);

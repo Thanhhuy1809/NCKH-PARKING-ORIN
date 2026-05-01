@@ -2,6 +2,7 @@ const sepayService = require("../services/sepayService");
 const Payment = require("../models/Payment");
 const ParkingSession = require("../models/ParkingSession.model");
 const sepayConfig = require("../config/sepay");
+const { calculateFeeByMinutes } = require("../utils/feeCalculator");
 
 function emitPaymentAndSessionUpdate(req, session, payload = {}) {
   const io = req.app.get("io");
@@ -18,22 +19,6 @@ function emitPaymentAndSessionUpdate(req, session, payload = {}) {
     session: session.toJSON ? session.toJSON() : session,
     ...payload,
   });
-}
-
-// Tính phí gửi xe theo phút và loại xe
-function calculateParkingFee(minutes, vehicleType) {
-  const prices = {
-    motorcycle: { first_hour: 5000, per_30min: 2000 },
-    car: { first_hour: 10000, per_30min: 5000 },
-    truck: { first_hour: 20000, per_30min: 10000 },
-    bus: { first_hour: 30000, per_30min: 15000 },
-    other: { first_hour: 15000, per_30min: 7000 },
-  };
-  const price = prices[vehicleType] || prices.car;
-  if (minutes <= 15) return 2000; // Phí tối thiểu khi vào bãi
-  if (minutes <= 60) return price.first_hour;
-  const blocks = Math.ceil((minutes - 60) / 30);
-  return price.first_hour + blocks * price.per_30min;
 }
 
 /**
@@ -89,7 +74,7 @@ class PaymentController {
         const timeIn = new Date(session.time_in);
         const timeOut = session.time_out ? new Date(session.time_out) : now;
         const minutes = Math.floor((timeOut - timeIn) / (1000 * 60));
-        sessionAmount = calculateParkingFee(minutes, session.vehicle_type);
+        sessionAmount = calculateFeeByMinutes(minutes, session.vehicle_type);
         await session.update({ amount: sessionAmount });
         console.log(
           `[Payment] Calculated fee: ${minutes}min -> ${sessionAmount} VND for ${session.vehicle_type}`,
@@ -232,7 +217,7 @@ class PaymentController {
       return res.status(500).json({
         success: false,
         message: "Lỗi tạo thanh toán",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -261,7 +246,7 @@ class PaymentController {
       return res.status(500).json({
         success: false,
         message: "Lỗi kiểm tra trạng thái",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -393,7 +378,7 @@ class PaymentController {
       return res.status(500).json({
         success: false,
         message: "Lỗi xác minh thanh toán",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -445,7 +430,7 @@ class PaymentController {
       return res.status(500).json({
         success: false,
         message: "Lỗi xác nhận thanh toán",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -501,7 +486,7 @@ class PaymentController {
       return res.status(500).json({
         success: false,
         message: "Lỗi thu nợ",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -543,7 +528,7 @@ class PaymentController {
         const timeOut = updateData.time_out || new Date(session.time_out);
         const timeIn = new Date(session.time_in);
         const minutes = Math.floor((timeOut - timeIn) / (1000 * 60));
-        updateData.amount = calculateParkingFee(minutes, session.vehicle_type);
+        updateData.amount = calculateFeeByMinutes(minutes, session.vehicle_type);
       }
 
       await session.update(updateData);
@@ -558,7 +543,7 @@ class PaymentController {
       return res.status(500).json({
         success: false,
         message: "Lỗi đánh dấu xe nợ",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -605,8 +590,98 @@ class PaymentController {
       return res.status(500).json({
         success: false,
         message: "Lỗi lấy danh sách thanh toán",
-        error: error.message,
+        error: process.env.NODE_ENV === "production" ? undefined : error.message,
       });
+    }
+  }
+
+  /**
+   * [8] Tải biên lai PDF
+   * GET /api/payment/:id/receipt
+   */
+  async downloadReceipt(req, res) {
+    try {
+      const { id } = req.params;
+      const { Op } = require("sequelize");
+      const PDFDocument = require("pdfkit");
+
+      const payment = await Payment.findOne({
+        where: {
+          [Op.or]: [{ id: id }, { session_id: id }],
+        },
+        include: [
+          {
+            model: ParkingSession,
+            as: "session",
+          },
+        ],
+        order: [["created_at", "DESC"]],
+      });
+
+      if (!payment || !payment.session) {
+        return res.status(404).json({
+          success: false,
+          message: "Không tìm thấy giao dịch hoặc phiên gửi xe",
+        });
+      }
+
+      const session = payment.session;
+
+      // Set headers cho PDF download
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename=receipt_${payment.payment_code || session.id}.pdf`
+      );
+
+      // Tạo file PDF
+      const doc = new PDFDocument({ margin: 50, size: "A5" });
+      doc.pipe(res);
+
+      // Vẽ hóa đơn đơn giản
+      doc.fontSize(20).text("BIEN LAI THANH TOAN", { align: "center" });
+      doc.moveDown(0.5);
+      doc.fontSize(12).text("Smart Parking System", { align: "center", color: "gray" });
+      doc.moveDown(2);
+
+      doc.fillColor("black").fontSize(12);
+      
+      // Các dòng thông tin
+      const drawRow = (label, value) => {
+        doc.text(`${label}: `, { continued: true }).font("Helvetica-Bold").text(value);
+        doc.font("Helvetica").moveDown(0.5);
+      };
+
+      drawRow("Ma giao dich", payment.payment_code || payment.transaction_id || payment.id);
+      drawRow("Bien so xe", session.license_plate);
+      drawRow("Loai xe", session.vehicle_type);
+      drawRow("Thoi gian vao", new Date(session.time_in).toLocaleString("vi-VN"));
+      if (session.time_out) {
+        drawRow("Thoi gian ra", new Date(session.time_out).toLocaleString("vi-VN"));
+      }
+      
+      const statusText = payment.status === "paid" ? "Da thanh toan" : "Chua thanh toan";
+      drawRow("Trang thai", statusText);
+      if (payment.paid_at) {
+        drawRow("Ngay thanh toan", new Date(payment.paid_at).toLocaleString("vi-VN"));
+      }
+
+      doc.moveDown();
+      doc.fontSize(16).text(`So tien: ${payment.amount} VND`, { align: "right" });
+      
+      doc.moveDown(3);
+      doc.fontSize(10).fillColor("gray").text("Cam on quy khach da su dung dich vu!", { align: "center" });
+
+      doc.end();
+    } catch (error) {
+      console.error("[ERROR][Payment] Download Receipt Error:", error);
+      if (!res.headersSent) {
+        return res.status(500).json({
+          success: false,
+          message: "Lỗi tạo biên lai PDF",
+          error: process.env.NODE_ENV === "production" ? undefined : error.message,
+        });
+      }
     }
   }
 }

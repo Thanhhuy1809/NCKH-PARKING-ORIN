@@ -9,9 +9,7 @@ const ReservationPayment = require("../models/ReservationPayment.model");
 const ParkingSession = require("../models/ParkingSession.model");
 const Payment = require("../models/Payment");
 const { successResponse, errorResponse } = require("../utils/response");
-
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-this";
-const JWT_EXPIRES_IN = "30d";
+const { JWT_SECRET, JWT_EXPIRES_IN } = require("../config/auth");
 
 class AdminController {
   // Danh sách user đăng ký từ mobile app
@@ -245,10 +243,12 @@ class AdminController {
           id: r.id,
           booking_code: r.booking_code,
           license_plate: r.license_plate,
+          vehicle_type: r.vehicle_type,
           spot_number: r.spot_number,
           zone: r.zone,
           arrival_time: r.arrival_time,
           duration_hours: r.duration_hours,
+          reservation_type: r.reservation_type,
           estimated_fee: r.estimated_fee,
           reservation_status: r.status,
           created_at: r.created_at,
@@ -453,9 +453,20 @@ class AdminController {
         { expiresIn: JWT_EXPIRES_IN },
       );
 
+      // Set httpOnly cookie cho web dashboard (XSS-safe)
+      const isProduction = process.env.NODE_ENV === "production";
+      res.cookie("admin_token", token, {
+        httpOnly: true,
+        secure: isProduction,
+        sameSite: isProduction ? "strict" : "lax",
+        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 ngày
+        path: "/",
+      });
+
       return successResponse(res, {
         message: "Đăng nhập thành công",
         token,
+        must_change_password: !!admin.must_change_password,
         user: {
           id: admin.id,
           username: admin.username,
@@ -517,8 +528,12 @@ class AdminController {
         return errorResponse(res, "Mật khẩu cũ không đúng", 400);
       }
 
-      // Đổi mật khẩu
+      // Đổi mật khẩu + xóa flag must_change_password
       await Admin.changePassword(adminId, newPassword);
+      await Admin.update(
+        { must_change_password: false },
+        { where: { id: adminId } },
+      );
 
       return successResponse(res, {
         message: "Đổi mật khẩu thành công",
@@ -526,6 +541,14 @@ class AdminController {
     } catch (error) {
       next(error);
     }
+  }
+
+  // Đăng xuất admin — xóa httpOnly cookie
+  static async logout(req, res) {
+    res.clearCookie("admin_token", { path: "/" });
+    return successResponse(res, {
+      message: "Đăng xuất thành công",
+    });
   }
 }
 

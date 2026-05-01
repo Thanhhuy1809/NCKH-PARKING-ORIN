@@ -41,7 +41,7 @@ export const validateVehicleType = (vehicleType) => {
     };
   }
 
-  const validTypes = ["car", "motorbike", "bicycle"];
+  const validTypes = ["car", "motorcycle", "motorbike", "truck", "bus", "other"];
   if (!validTypes.includes(vehicleType)) {
     return {
       isValid: false,

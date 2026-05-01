@@ -33,7 +33,6 @@ export const VEHICLE_TYPES = {
   MOTORBIKE: "motorcycle", // Alias
   TRUCK: "truck",
   BUS: "bus",
-  BICYCLE: "bicycle",
   OTHER: "other",
 };
 
@@ -44,19 +43,17 @@ export const VEHICLE_TYPE_LABELS = {
   motorbike: "Xe máy",
   truck: "Xe tải",
   bus: "Xe bus",
-  bicycle: "Xe đạp",
   other: "Khác",
 };
 
 // Vehicle Type Icons
 export const VEHICLE_TYPE_ICONS = {
-  car: "",
-  motorcycle: "",
-  motorbike: "",
-  truck: "",
-  bus: "",
-  bicycle: "",
-  other: "",
+  car: "🚗",
+  motorcycle: "🏍️",
+  motorbike: "🏍️",
+  truck: "🚛",
+  bus: "🚌",
+  other: "🚘",
 };
 
 // Pricing Configuration (VND) - matches backend calculateParkingFee
@@ -76,10 +73,6 @@ export const PRICING = {
   [VEHICLE_TYPES.BUS]: {
     first_hour: 30000,
     per_30min: 15000,
-  },
-  [VEHICLE_TYPES.BICYCLE]: {
-    first_hour: 2000,
-    per_30min: 1000,
   },
   [VEHICLE_TYPES.OTHER]: {
     first_hour: 15000,
@@ -103,11 +96,6 @@ export const STORAGE_KEYS = {
   REMEMBER_ME: "parking_remember_me",
 };
 
-// Default Demo Credentials
-export const DEMO_CREDENTIALS = {
-  username: "admin",
-  password: "admin123",
-};
 
 // Toast Types
 export const TOAST_TYPES = {
@@ -236,7 +224,7 @@ export default {
   PRICING,
   TIME_BLOCK_HOURS,
   STORAGE_KEYS,
-  DEMO_CREDENTIALS,
+
   TOAST_TYPES,
   TAB_NAMES,
   WS_EVENTS,

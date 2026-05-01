@@ -1,15 +1,17 @@
-import { apiHelper, setAuthToken, clearAuthToken } from "./api";
+import { apiHelper, clearAuthData, hasUserSession } from "./api";
 import { STORAGE_KEYS } from "@/utils/constants";
 
 /**
  * Authentication Service - Admin Login
+ *
+ * Token JWT được lưu trong httpOnly cookie (backend set).
+ * Frontend chỉ lưu user info (display data) trong localStorage.
  */
 class AuthService {
   /**
    * Login admin
-   * @param {string} username - Username
-   * @param {string} password - Password
-   * @returns {Promise<object>} User data and token
+   * Backend sẽ set httpOnly cookie chứa JWT token.
+   * Frontend chỉ lưu user info để hiển thị UI.
    */
   async login(username, password) {
     try {
@@ -18,15 +20,14 @@ class AuthService {
         password,
       });
 
-      const { user, token } = response.data.data || response.data;
+      const { user } = response.data.data || response.data;
 
-      // Store token and user info
-      setAuthToken(token);
+      // Chỉ lưu user info (non-sensitive) cho UI state
       localStorage.setItem(STORAGE_KEYS.USER_INFO, JSON.stringify(user));
 
       return {
         success: true,
-        data: { user, token },
+        data: { user },
       };
     } catch (error) {
       console.error("Login error:", error);
@@ -42,23 +43,22 @@ class AuthService {
 
   /**
    * Logout user
-   * @returns {Promise<object>} Logout result
+   * Gọi backend để clear httpOnly cookie, sau đó xóa user info local.
    */
   async logout() {
     try {
-      clearAuthToken();
-      return {
-        success: true,
-        message: "Đăng xuất thành công",
-      };
+      await apiHelper.post("/admin/logout");
     } catch (error) {
-      console.error("Logout error:", error);
-      clearAuthToken();
-      return {
-        success: true,
-        message: "Đăng xuất thành công",
-      };
+      // Logout backend thất bại cũng không sao, vẫn clear local state
+      console.error("Logout API error:", error);
+    } finally {
+      clearAuthData();
     }
+
+    return {
+      success: true,
+      message: "Đăng xuất thành công",
+    };
   }
 
   /**
@@ -76,13 +76,12 @@ class AuthService {
   }
 
   /**
-   * Check if user is authenticated
-   * @returns {boolean} True if authenticated
+   * Check if user is authenticated.
+   * Kiểm tra user info tồn tại — token thực nằm trong httpOnly cookie,
+   * JS không đọc được (đó chính là mục đích bảo mật).
    */
   isAuthenticated() {
-    const token = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
-    const user = this.getCurrentUser();
-    return !!(token && user);
+    return hasUserSession() && !!this.getCurrentUser();
   }
 
   /**
@@ -120,7 +119,7 @@ class AuthService {
    */
   async changePassword(oldPassword, newPassword) {
     try {
-      const response = await apiHelper.post("/auth/change-password", {
+      const response = await apiHelper.post("/admin/change-password", {
         oldPassword,
         newPassword,
       });
@@ -139,7 +138,7 @@ class AuthService {
   }
 
   /**
-   * Verify token
+   * Verify token — gọi backend, cookie tự gửi kèm.
    * @returns {Promise<boolean>} True if token is valid
    */
   async verifyToken() {
@@ -149,31 +148,6 @@ class AuthService {
     } catch (error) {
       console.error("Verify token error:", error);
       return false;
-    }
-  }
-
-  /**
-   * Refresh token
-   * @returns {Promise<object>} New token
-   */
-  async refreshToken() {
-    try {
-      const response = await apiHelper.post("/auth/refresh");
-      const { token } = response.data;
-
-      // Update token
-      setAuthToken(token);
-
-      return {
-        success: true,
-        data: { token },
-      };
-    } catch (error) {
-      console.error("Refresh token error:", error);
-      return {
-        success: false,
-        message: error.message || "Làm mới token thất bại",
-      };
     }
   }
 }

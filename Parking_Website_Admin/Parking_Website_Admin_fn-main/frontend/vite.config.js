@@ -11,7 +11,7 @@ export default defineConfig({
   },
   server: {
     host: true, //  BẮT BUỘC
-    port: 3000,
+    port: 3001,
     strictPort: true,
     proxy: {
       "/api": {

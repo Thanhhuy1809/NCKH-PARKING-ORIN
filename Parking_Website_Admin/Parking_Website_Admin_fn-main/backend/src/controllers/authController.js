@@ -3,10 +3,10 @@ const bcrypt = require("bcrypt");
 const { Op } = require("sequelize");
 const User = require("../models/User.model");
 const UserVehicle = require("../models/UserVehicle.model");
+const ParkingSession = require("../models/ParkingSession.model");
+const OtpCode = require("../models/OtpCode.model");
 const { successResponse, errorResponse } = require("../utils/response");
-
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-this";
-const JWT_EXPIRES_IN = "30d";
+const { JWT_SECRET, JWT_EXPIRES_IN } = require("../config/auth");
 
 const normalizeVietnamPhone = (input) => {
   const digits = (input ?? "").toString().replace(/\D/g, "");
@@ -100,6 +100,7 @@ class AuthController {
       const normalizedPhone = normalizeVietnamPhone(phone || username);
       const displayName = (full_name || fullName || "").toString().trim();
       const plainPassword = (password ?? "").toString();
+      const trimmedEmail = (email || "").toString().trim().toLowerCase();
 
       if (!normalizedPhone) {
         return errorResponse(res, "Vui lòng nhập số điện thoại", 400);
@@ -109,8 +110,25 @@ class AuthController {
         return errorResponse(res, "Vui lòng nhập họ và tên", 400);
       }
 
+      if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        return errorResponse(res, "Vui lòng nhập email hợp lệ", 400);
+      }
+
       if (plainPassword.length < 8) {
         return errorResponse(res, "Mật khẩu phải có ít nhất 8 ký tự", 400);
+      }
+
+      const requireOtp =
+        (process.env.REQUIRE_OTP_REGISTER || "false").toLowerCase() === "true";
+      if (requireOtp) {
+        const otpVerified = await OtpCode.hasVerified(trimmedEmail, "register");
+        if (!otpVerified) {
+          return errorResponse(
+            res,
+            "Vui lòng xác minh OTP qua email trước khi đăng ký",
+            400,
+          );
+        }
       }
 
       const existed = await User.findByPhone(normalizedPhone);
@@ -123,7 +141,7 @@ class AuthController {
         phone: normalizedPhone,
         password: hashedPassword,
         full_name: displayName,
-        email: email ? email.toString().trim() : null,
+        email: trimmedEmail || null,
       });
 
       const rawPlates = Array.isArray(license_plates)
@@ -590,12 +608,14 @@ class AuthController {
           "id",
           "booking_code",
           "license_plate",
+          "vehicle_type",
           "spot_number",
           "zone",
           "location",
           "note",
           "arrival_time",
           "duration_hours",
+          "reservation_type",
           "estimated_fee",
           "status",
           "created_at",
@@ -692,6 +712,8 @@ class AuthController {
           "amount",
           "time_in",
           "time_out",
+          "image_url",
+          "image_url_out",
         ],
         where,
         order: [
@@ -710,6 +732,56 @@ class AuthController {
       });
 
       return successResponse(res, { sessions: mappedSessions });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Lấy thống kê gửi xe của user (dùng cho profile screen Flutter).
+   * GET /api/auth/stats
+   */
+  static async getMyStats(req, res, next) {
+    try {
+      const userId = req.user.userId;
+      const user = await User.findByPk(userId, {
+        include: [{ model: UserVehicle, as: "vehicles" }],
+      });
+
+      if (!user || !user.vehicles || user.vehicles.length === 0) {
+        return successResponse(res, {
+          total_sessions: 0,
+          total_paid: 0,
+          currently_parking: 0,
+        });
+      }
+
+      // Lấy tất cả biển số của user
+      const plates = user.vehicles.map((v) =>
+        (v.license_plate || "").replace(/[\s.-]/g, "").toUpperCase(),
+      );
+
+      // Đếm sessions liên quan
+      const allSessions = await ParkingSession.findAll({
+        attributes: ["status", "payment_status", "license_plate"],
+        where: {
+          license_plate: { [Op.in]: plates },
+        },
+      });
+
+      const totalSessions = allSessions.length;
+      const totalPaid = allSessions.filter(
+        (s) => s.payment_status === "paid" || s.status === "COMPLETED",
+      ).length;
+      const currentlyParking = allSessions.filter(
+        (s) => s.status === "IN_PARKING",
+      ).length;
+
+      return successResponse(res, {
+        total_sessions: totalSessions,
+        total_paid: totalPaid,
+        currently_parking: currentlyParking,
+      });
     } catch (error) {
       next(error);
     }

@@ -80,21 +80,17 @@ const PaidParking = () => {
       setIsExporting(true);
       setExportError(null);
       const date = selectedDate || today;
-      const token = localStorage.getItem(STORAGE_KEYS.AUTH_TOKEN);
 
+      // Cookie httpOnly tự gửi kèm qua credentials: "include"
       const response = await fetch(
         `${API_BASE_URL}/report/export-excel?date=${date}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          credentials: "include",
         },
       );
 
       if (response.status === 401) {
-        // Token hết hạn — xóa và chuyển về login
-        localStorage.removeItem(STORAGE_KEYS.AUTH_TOKEN);
-        localStorage.removeItem("user_info");
+        localStorage.removeItem(STORAGE_KEYS.USER_INFO);
         window.location.href = "/login";
         return;
       }

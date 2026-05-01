@@ -29,8 +29,8 @@ const server = app.listen(PORT, () => {
   console.log(`   POST   /api/ai/vehicle-entry     - Webhook từ camera`);
   console.log("");
   console.log(" Test Admin Accounts:");
-  console.log("   1. Username: admin | Password: admin123");
-  console.log("   2. Username: manager | Password: manager123");
+  console.log("   1. Username: admin (mật khẩu mặc định — yêu cầu đổi khi đăng nhập)");
+  console.log("   2. Username: manager");
   console.log("=".repeat(60) + "\n");
 });
 

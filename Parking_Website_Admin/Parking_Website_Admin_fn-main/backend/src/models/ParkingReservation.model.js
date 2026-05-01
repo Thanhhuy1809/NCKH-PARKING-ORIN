@@ -21,6 +21,19 @@ const ParkingReservation = sequelize.define(
       allowNull: false,
     },
 
+    vehicle_type: {
+      type: DataTypes.ENUM(
+        "motorbike",
+        "motorcycle",
+        "car",
+        "truck",
+        "bus",
+        "other",
+      ),
+      allowNull: false,
+      defaultValue: "motorbike",
+    },
+
     spot_number: {
       type: DataTypes.STRING(20),
       allowNull: true,
@@ -50,6 +63,12 @@ const ParkingReservation = sequelize.define(
       comment: "-1 = cả ngày",
     },
 
+    reservation_type: {
+      type: DataTypes.ENUM("hourly", "monthly"),
+      allowNull: false,
+      defaultValue: "hourly",
+    },
+
     estimated_fee: {
       type: DataTypes.DECIMAL(12, 2),
       allowNull: false,
@@ -60,6 +79,18 @@ const ParkingReservation = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
       defaultValue: null,
+    },
+
+    is_overtime: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+
+    penalty_fee: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: false,
+      defaultValue: 0.0,
     },
 
     status: {

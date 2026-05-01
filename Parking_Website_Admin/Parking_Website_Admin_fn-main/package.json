@@ -2,10 +2,10 @@
   "name": "parking_website_admin",
   "version": "1.0.0",
   "description": "Hệ thống Web Admin được thiết kế làm **trung tâm nghiệp vụ duy nhất** cho bãi đỗ xe không barrier, chịu trách nhiệm quản lý toàn bộ vòng đời gửi xe từ lúc xe đi vào, trong thời gian đỗ, cho đến khi xe rời bãi và hoàn tất (hoặc không hoàn tất) thanh toán. Hệ thống **không phụ thuộc vào barrier vật lý**, không yêu cầu khách phải thao tác trên mobile app, và vận hành dựa hoàn toàn trên dữ liệu nhận diện từ AI kết hợp với quy trình nghiệp vụ chặt chẽ ở backend.",
-  "main": "backend/index.js",
+  "main": "backend/start.js",
   "scripts": {
-    "start": "node backend/index.js",
-    "dev": "nodemon backend/index.js",
+    "start": "node backend/start.js",
+    "dev": "nodemon backend/start.js",
     "init": "node backend/src/utils/init-database.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
@@ -22,16 +22,29 @@
   },
   "homepage": "https://github.com/tvthien-ktmt/Parking_Website_Admin#readme",
   "dependencies": {
+    "axios": "^1.15.2",
     "bcrypt": "^5.1.0",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.4.1",
+    "express-validator": "^7.3.2",
+    "helmet": "^8.1.0",
+    "joi": "^18.1.2",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^9.1.5",
+    "morgan": "^1.10.1",
+    "multer": "^2.1.1",
     "mysql2": "^3.16.2",
+    "node-cron": "^4.2.1",
+    "nodemailer": "^8.0.6",
     "pg": "^8.17.2",
     "pg-hstore": "^2.3.4",
-    "sequelize": "^6.37.7"
+    "sequelize": "^6.37.7",
+    "socket.io": "^4.8.3",
+    "winston": "^3.19.0"
   },
   "devDependencies": {
     "nodemon": "^3.1.11"

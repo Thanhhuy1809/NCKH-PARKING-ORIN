@@ -50,6 +50,7 @@ export const AuthProvider = ({ children }) => {
         return {
           success: true,
           message: SUCCESS_MESSAGES.LOGIN_SUCCESS,
+          must_change_password: !!result.data.must_change_password,
         };
       } else {
         setError(result.message);

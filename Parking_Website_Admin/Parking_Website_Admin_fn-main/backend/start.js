@@ -1,9 +1,13 @@
-require("dotenv").config();
+const path = require("path");
+require("dotenv").config({
+  path: path.join(__dirname, ".env"),
+});
 const http = require("http");
 const { Server } = require("socket.io");
 const { sequelize, testConnection, pool } = require("./src/config/database");
 const app = require("./src/app");
 const bcrypt = require("bcrypt");
+const cron = require("node-cron");
 
 // Import models để đăng ký
 const ParkingSession = require("./src/models/ParkingSession.model");
@@ -13,6 +17,11 @@ require("./src/models/ParkingCapacity.model");
 const ReservationPayment = require("./src/models/ReservationPayment.model");
 const User = require("./src/models/User.model");
 const UserVehicle = require("./src/models/UserVehicle.model");
+const OtpCode = require("./src/models/OtpCode.model");
+
+// Associations
+User.hasMany(UserVehicle, { foreignKey: "user_id", as: "vehicles" });
+UserVehicle.belongsTo(User, { foreignKey: "user_id", as: "user" });
 
 const parseBoolEnv = (value, fallback = false) => {
   if (value == null) return fallback;
@@ -71,19 +80,8 @@ const cleanupDuplicateAdminUniqueIndexes = async () => {
   }
 };
 
-// Khai báo associations giữa Payment và ParkingSession
-Payment.belongsTo(ParkingSession, { foreignKey: "session_id", as: "session" });
-ParkingSession.hasMany(Payment, { foreignKey: "session_id", as: "payments" });
-
-// Khai báo associations giữa ReservationPayment và ParkingReservation
-ReservationPayment.belongsTo(ParkingReservation, {
-  foreignKey: "reservation_id",
-  as: "reservation",
-});
-ParkingReservation.hasMany(ReservationPayment, {
-  foreignKey: "reservation_id",
-  as: "payments",
-});
+// Các associations đã được khai báo trong model files tương ứng
+// (Ví dụ: Payment.js, ReservationPayment.js)
 
 // Tự động khởi tạo bảng admins và tài khoản admin mặc định
 const initAdminTable = async () => {
@@ -96,11 +94,22 @@ const initAdminTable = async () => {
         full_name VARCHAR(100) NOT NULL,
         email VARCHAR(100),
         role VARCHAR(20) DEFAULT 'admin',
+        is_active TINYINT(1) DEFAULT 1,
+        must_change_password TINYINT(1) DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         INDEX idx_username (username)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    // Thêm cột must_change_password nếu bảng đã tồn tại từ trước
+    try {
+      await pool.execute(
+        "ALTER TABLE admins ADD COLUMN must_change_password TINYINT(1) DEFAULT 0",
+      );
+    } catch (_) {
+      // Cột đã tồn tại — bỏ qua
+    }
 
     const [rows] = await pool.execute(
       "SELECT id FROM admins WHERE username = ?",
@@ -109,10 +118,10 @@ const initAdminTable = async () => {
     if (rows.length === 0) {
       const hashedPassword = await bcrypt.hash("admin123", 10);
       await pool.execute(
-        "INSERT INTO admins (username, password, full_name, email) VALUES (?, ?, ?, ?)",
+        "INSERT INTO admins (username, password, full_name, email, must_change_password) VALUES (?, ?, ?, ?, 1)",
         ["admin", hashedPassword, "Administrator", "admin@parking.com"],
       );
-      console.log("[OK] Tạo tài khoản admin mặc định: admin / admin123");
+      console.log("[OK] Tạo tài khoản admin mặc định: admin / admin123 (yêu cầu đổi MK)");
     } else {
       console.log("[OK] Bảng admins sẵn sàng");
     }
@@ -125,9 +134,22 @@ const initAdminTable = async () => {
 const server = http.createServer(app);
 
 // Cấu hình Socket.IO
+// ALLOWED_ORIGINS hỗ trợ nhiều origin (comma-separated), vd: "http://localhost:3000,http://localhost:8080"
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || "http://localhost:3000")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 const io = new Server(server, {
   cors: {
-    origin: process.env.FRONTEND_URL || "http://localhost:3000",
+    origin: (origin, callback) => {
+      // Cho phép request không có origin (mobile app, Postman, server-to-server)
+      if (!origin) return callback(null, true);
+      // Cho phép tất cả các cổng localhost (dùng cho Flutter Web)
+      if (origin.startsWith("http://localhost:")) return callback(null, true);
+      if (allowedOrigins.includes(origin)) return callback(null, true);
+      callback(new Error(`Origin ${origin} not allowed by CORS`));
+    },
     methods: ["GET", "POST"],
     credentials: true,
   },
@@ -136,8 +158,9 @@ const io = new Server(server, {
 
 // Xử lý kết nối Socket.IO
 io.on("connection", (socket) => {
-  // Xử lý authentication
-  const token = socket.handshake.auth.token;
+  // Hỗ trợ cả cookie auth (web) và token auth (Flutter)
+  const token = socket.handshake.auth?.token
+    || socket.request?.cookies?.admin_token;
 
   // Sự kiện session tạo mới
   socket.on("session:created", (data) => {
@@ -178,6 +201,47 @@ io.on("connection", (socket) => {
 // Export io để sử dụng ở các file khác
 app.set("io", io);
 
+// Jobs
+const { startOvertimeChecker } = require("./src/jobs/overtimeChecker");
+
+// Lịch dọn dẹp hệ thống
+cron.schedule("0 0 * * *", async () => {
+  console.log("[CRON] Chạy dọn dẹp hệ thống lúc nửa đêm...");
+  try {
+    const deletedOtp = await require("./src/models/OtpCode.model").cleanup();
+    console.log(`[CRON] Đã dọn dẹp ${deletedOtp} mã OTP hết hạn`);
+  } catch (err) {
+    console.error("[CRON] Lỗi dọn dẹp hệ thống:", err);
+  }
+});
+
+// Chạy job kiểm tra quá giờ gửi xe
+startOvertimeChecker();
+
+const startOtpCleanupJob = () => {
+  const parsedInterval = Number(process.env.OTP_CLEANUP_INTERVAL_MS);
+  const intervalMs = Number.isFinite(parsedInterval) && parsedInterval > 0
+    ? parsedInterval
+    : 60 * 60 * 1000;
+
+  const runCleanup = async () => {
+    try {
+      const deleted = await OtpCode.cleanup();
+      if (deleted > 0) {
+        console.log(`[OTP] Đã dọn ${deleted} bản ghi OTP hết hạn >24h`);
+      }
+    } catch (error) {
+      console.error("[OTP] Lỗi cleanup OTP:", error.message);
+    }
+  };
+
+  runCleanup();
+  const timer = setInterval(runCleanup, intervalMs);
+  if (typeof timer.unref === "function") {
+    timer.unref();
+  }
+};
+
 const startServer = async () => {
   try {
     // Test kết nối database
@@ -198,6 +262,9 @@ const startServer = async () => {
     // Tạo bảng admins và tài khoản mặc định nếu chưa có
     await initAdminTable();
 
+    // Bật job cleanup OTP định kỳ
+    startOtpCleanupJob();
+
     // Khởi động server với Socket.IO
     const PORT = process.env.PORT || 5000;
     server.listen(PORT, () => {
@@ -215,3 +282,7 @@ startServer();
 
 // Export io để module khác có thể emit events
 module.exports = { io };
+
+// Trigger restart
+
+// Trigger restart for SMTP

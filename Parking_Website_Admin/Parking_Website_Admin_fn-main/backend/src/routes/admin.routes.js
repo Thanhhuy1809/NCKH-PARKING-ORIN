@@ -6,6 +6,7 @@ const { authenticateAdmin } = require("../middlewares/auth");
 // Public routes
 router.post("/login", AdminController.login);
 router.post("/register", AdminController.register);
+router.post("/logout", AdminController.logout);
 
 // Protected routes (require admin authentication)
 router.get("/mobile-users", authenticateAdmin, AdminController.listMobileUsers);
