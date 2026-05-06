@@ -12,6 +12,7 @@ import ActiveParking from "@/pages/ActiveParking";
 import ParkingOccupancy from "@/pages/ParkingOccupancy";
 import PaidParking from "@/pages/PaidParking";
 import DebtParking from "@/pages/DebtParking";
+import VehicleLookup from "@/pages/VehicleLookup";
 import Accounts from "@/pages/Accounts";
 import NotFound from "@/pages/NotFound";
 
@@ -70,6 +71,7 @@ const AppRoutes = () => {
                     />
                     <Route path="/paid" element={<PaidParking />} />
                     <Route path="/debt" element={<DebtParking />} />
+                    <Route path="/vehicle-lookup" element={<VehicleLookup />} />
                     <Route path="/accounts" element={<Accounts />} />
                     <Route path="*" element={<NotFound />} />
                   </Routes>

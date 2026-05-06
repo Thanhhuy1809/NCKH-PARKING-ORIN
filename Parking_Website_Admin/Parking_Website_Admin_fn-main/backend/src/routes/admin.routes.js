@@ -17,6 +17,11 @@ router.get(
 );
 router.get("/accounts", authenticateAdmin, AdminController.listAccounts);
 router.get("/profile", authenticateAdmin, AdminController.getProfile);
+router.get(
+  "/vehicle-lookup/:plate",
+  authenticateAdmin,
+  AdminController.vehicleLookupByPlate,
+);
 router.post(
   "/change-password",
   authenticateAdmin,

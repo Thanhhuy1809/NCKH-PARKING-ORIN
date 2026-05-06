@@ -201,40 +201,36 @@ const ActiveParking = () => {
     }
   };
 
-  // Handle checkout - gọi backend tính phí + tạo QR SePay
+  // Handle checkout - gọi backend tính phí + auto-pay, KHÔNG CẦN HIỆN MODAL THANH TOÁN
   const handleCheckout = async (session) => {
-    setCurrentSession(session);
-    setQrData(null);
-    setPaymentStatus("pending");
-    setPaidPaymentData(null);
-    setTimeLeft(PAYMENT_TIMEOUT_SECONDS);
-    setShowCheckoutModal(true);
-    setIsLoadingQR(true);
+    // Không hiện modal thanh toán nữa vì thanh toán do App xử lý
+    const plate = session.license_plate || session.plate_number || "";
+    const confirmed = window.confirm(`Xác nhận cho xe ${plate} ra khỏi bãi? (Thanh toán sẽ được xử lý trên App)`);
+    if (!confirmed) return;
 
     try {
-      // Bước 1: checkout - backend tính phí, đổi status → WAIT_PAYMENT
+      // Gọi backend checkout
       const checkoutResult = await parkingService.checkoutVehicle(
         session.id || session._id,
       );
-      const sessionId = session.id || session._id;
-      const updatedSession = checkoutResult.success
-        ? checkoutResult.data
-        : session;
-
-      // Bước 2: tạo QR VietQR qua SePay
-      const payResult = await paymentService.createPayment(sessionId);
-      if (payResult.success) {
-        setQrData(payResult.data);
-        setCurrentSession(updatedSession);
-        startTimer();
-        startPaymentPolling(payResult.data.payment_code);
+      
+      if (checkoutResult.success) {
+        const updatedSession = checkoutResult.data;
+        
+        if (updatedSession?.auto_pay?.success || updatedSession?.status === "PAID") {
+          alert(`Xe ${plate} đã ra khỏi bãi. Tự động thanh toán ví thành công!`);
+        } else {
+          alert(`Xe ${plate} đã ra khỏi bãi. Đang chờ thanh toán trên App.`);
+        }
+        
+        // Refresh lại dữ liệu, xe sẽ tự động biến mất khỏi danh sách 'Đang gửi'
+        await refreshData();
       } else {
-        setCurrentSession(updatedSession);
+        alert(checkoutResult.message || "Có lỗi xảy ra khi xe ra");
       }
     } catch (err) {
       console.error("Checkout error:", err);
-    } finally {
-      setIsLoadingQR(false);
+      alert("Có lỗi xảy ra khi xe ra");
     }
   };
 
@@ -471,8 +467,7 @@ const ActiveParking = () => {
             >
               <option value={VEHICLE_TYPES.CAR}>Ô tô</option>
               <option value={VEHICLE_TYPES.MOTORBIKE}>Xe máy</option>
-              <option value={VEHICLE_TYPES.BUS}>Xe bus</option>
-              <option value={VEHICLE_TYPES.TRUCK}>Xe tải</option>
+              <option value={VEHICLE_TYPES.BICYCLE}>Xe đạp</option>
             </select>
             {addFormErrors.vehicle_type && (
               <p className="mt-1 text-sm text-red-600">

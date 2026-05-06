@@ -49,14 +49,14 @@ export const ParkingProvider = ({ children, toast }) => {
    */
   const updateSessionsByStatus = useCallback((sessions) => {
     const active = sessions.filter(
-      (s) =>
-        s.status === PARKING_STATUS.IN_PARKING ||
-        s.status === PARKING_STATUS.WAIT_PAYMENT,
+      (s) => s.status === PARKING_STATUS.IN_PARKING
     );
     const paid = sessions.filter((s) => s.status === PARKING_STATUS.PAID);
     const debt = sessions.filter(
       (s) =>
-        s.status === PARKING_STATUS.DEBT || s.status === PARKING_STATUS.UNPAID,
+        s.status === PARKING_STATUS.DEBT || 
+        s.status === PARKING_STATUS.UNPAID ||
+        s.status === PARKING_STATUS.WAIT_PAYMENT
     );
 
     setActiveSessions(active);
@@ -71,9 +71,7 @@ export const ParkingProvider = ({ children, toast }) => {
     const today = new Date().toDateString();
 
     const active = sessions.filter(
-      (s) =>
-        s.status === PARKING_STATUS.IN_PARKING ||
-        s.status === PARKING_STATUS.WAIT_PAYMENT,
+      (s) => s.status === PARKING_STATUS.IN_PARKING
     );
     const paidToday = sessions.filter(
       (s) =>
@@ -82,7 +80,9 @@ export const ParkingProvider = ({ children, toast }) => {
     );
     const debt = sessions.filter(
       (s) =>
-        s.status === PARKING_STATUS.DEBT || s.status === PARKING_STATUS.UNPAID,
+        s.status === PARKING_STATUS.DEBT || 
+        s.status === PARKING_STATUS.UNPAID ||
+        s.status === PARKING_STATUS.WAIT_PAYMENT
     );
 
     const todayRevenue = paidToday.reduce((sum, s) => sum + parseFloat(s.amount || 0), 0);

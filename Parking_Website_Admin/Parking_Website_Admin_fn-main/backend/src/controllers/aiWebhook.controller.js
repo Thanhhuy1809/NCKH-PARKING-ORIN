@@ -324,12 +324,67 @@ class AIWebhookController {
       const nextStatus = parkingFee.amount > 0 ? "WAIT_PAYMENT" : "PAID";
       const nextPaymentStatus = parkingFee.amount > 0 ? "pending" : "paid";
 
+      // ── Auto-Pay: trừ tiền tự động từ ví nếu user bật ──
+      let autoPayResult = null;
+      let finalStatus = nextStatus;
+      let finalPaymentStatus = nextPaymentStatus;
+
+      if (parkingFee.amount > 0) {
+        try {
+          const UserVehicle = require("../models/UserVehicle.model");
+          const User = require("../models/User.model");
+
+          // Tìm user sở hữu biển số này
+          const allVehicles = await UserVehicle.findAll({
+            attributes: ["user_id", "license_plate"],
+          });
+
+          const matchedVehicle = allVehicles.find((v) => {
+            const vc = (v.license_plate || "").replace(/[^A-Z0-9]/g, "").toUpperCase();
+            return vc === compactNormalizedPlate;
+          });
+
+          if (matchedVehicle) {
+            const owner = await User.findByPk(matchedVehicle.user_id, {
+              attributes: ["id", "balance", "auto_pay_enabled"],
+            });
+
+            if (owner && owner.auto_pay_enabled) {
+              const WalletController = require("./walletController");
+              autoPayResult = await WalletController.processAutoPayment(
+                owner.id,
+                session.id,
+                parkingFee.amount,
+              );
+
+              if (autoPayResult.success) {
+                finalStatus = "PAID";
+                finalPaymentStatus = "paid";
+                console.log(
+                  ` [AI] Auto-pay OK: ${session.license_plate} | ${parkingFee.amount}đ | Còn lại: ${autoPayResult.balance_after}đ`,
+                );
+              } else if (autoPayResult.reason === "insufficient_balance") {
+                finalStatus = "DEBT";
+                finalPaymentStatus = "unpaid";
+                console.log(
+                  ` [AI] Auto-pay FAIL: ${session.license_plate} | Thiếu tiền (cần ${parkingFee.amount}đ, có ${autoPayResult.balance}đ) → DEBT`,
+                );
+              }
+              // Nếu auto_pay_disabled hoặc lỗi khác → giữ nguyên WAIT_PAYMENT
+            }
+          }
+        } catch (autoPayErr) {
+          console.error("[AI] Auto-pay check error:", autoPayErr.message);
+          // Không crash — fallback về WAIT_PAYMENT bình thường
+        }
+      }
+
       // Cập nhật session
       await session.update({
         time_out: timeOut,
         amount: parkingFee.amount,
-        status: nextStatus,
-        payment_status: nextPaymentStatus,
+        status: finalStatus,
+        payment_status: finalPaymentStatus,
         image_url_out: savedImageUrlOut,
       });
 
@@ -345,6 +400,7 @@ class AIWebhookController {
           session: session,
           parking_fee: parkingFee,
           camera_id: camera_id,
+          auto_pay: autoPayResult,
         });
       }
 

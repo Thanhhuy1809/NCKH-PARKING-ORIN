@@ -230,18 +230,86 @@ class SepayService {
         };
       }
 
-      // Trích xuất mã thanh toán từ nội dung (VD: "PARKING123 phi gui xe" | "RESV12 dat cho")
+      // Trích xuất mã thanh toán từ nội dung (VD: "PARKING123 phi gui xe" | "RESV12 dat cho" | "TOPUP5T...")
       const paymentCodeMatch =
-        transactionContent.match(/(PARKING\d+|RESV\d+)/i);
+        transactionContent.match(/(PARKING\d+|RESV\d+|TOPUP\d+T\d+)/i);
       if (!paymentCodeMatch) {
         return {
           success: false,
-          message: `Không tìm thấy mã thanh toán (PARKING.../RESV...) trong nội dung: "${transactionContent}"`,
+          message: `Không tìm thấy mã thanh toán (PARKING.../RESV.../TOPUP...) trong nội dung: "${transactionContent}"`,
         };
       }
 
       const paymentCode = paymentCodeMatch[0].toUpperCase();
       console.log(`[SePay] Extracted payment code: ${paymentCode}`);
+
+      // ── Wallet topup payments (TOPUP*) ──────────────────────────────────
+      if (paymentCode.startsWith("TOPUP")) {
+        const WalletTransaction = require("../models/WalletTransaction.model");
+        const User = require("../models/User.model");
+        const { sequelize: db } = require("../config/database");
+
+        const walletTx = await WalletTransaction.findOne({
+          where: {
+            payment_code: paymentCode,
+            type: "topup",
+            status: { [Op.in]: ["pending"] },
+          },
+        });
+
+        if (!walletTx) {
+          return {
+            success: false,
+            message: `Không tìm thấy giao dịch nạp ví với mã: ${paymentCode}`,
+          };
+        }
+
+        const expectedAmount = parseFloat(walletTx.amount);
+        if (Math.abs(amountIn - expectedAmount) > 1000) {
+          return {
+            success: false,
+            message: `Số tiền không khớp: nhận ${amountIn}, cần ${expectedAmount}`,
+          };
+        }
+
+        // Cộng tiền vào ví atomically
+        const t = await db.transaction();
+        try {
+          const user = await User.findByPk(walletTx.user_id, {
+            lock: t.LOCK.UPDATE,
+            transaction: t,
+          });
+
+          const currentBalance = parseFloat(user.balance) || 0;
+          const newBalance = currentBalance + expectedAmount;
+
+          await user.update(
+            { balance: newBalance, updated_at: new Date() },
+            { transaction: t },
+          );
+
+          await walletTx.update(
+            { status: "completed", balance_after: newBalance },
+            { transaction: t },
+          );
+
+          await t.commit();
+
+          console.log(
+            `[SePay] Wallet topup success: ${paymentCode} +${amountIn} VND → balance=${newBalance}`,
+          );
+
+          return {
+            success: true,
+            paymentType: "topup",
+            message: "Nạp tiền ví thành công",
+            balance: newBalance,
+          };
+        } catch (err) {
+          await t.rollback();
+          throw err;
+        }
+      }
 
       // ── Reservation payments (RESV*) ───────────────────────────────────
       if (paymentCode.startsWith("RESV")) {

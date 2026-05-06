@@ -36,7 +36,7 @@ class UserProfileDto {
         : <UserVehicleDto>[];
 
     return UserProfileDto(
-      id: (user['id'] as num?)?.toInt() ?? 0,
+      id: (user['id'] is num) ? (user['id'] as num).toInt() : (int.tryParse(user['id']?.toString() ?? '') ?? 0),
       phone: (user['phone'] ?? '').toString(),
       fullName: (user['fullName'] ?? user['full_name'] ?? '').toString(),
       email: user['email']?.toString(),

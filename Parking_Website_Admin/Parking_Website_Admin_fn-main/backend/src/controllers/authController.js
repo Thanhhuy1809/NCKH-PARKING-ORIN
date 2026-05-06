@@ -119,7 +119,7 @@ class AuthController {
       }
 
       const requireOtp =
-        (process.env.REQUIRE_OTP_REGISTER || "false").toLowerCase() === "true";
+        (process.env.REQUIRE_OTP_REGISTER || "true").toLowerCase() === "true";
       if (requireOtp) {
         const otpVerified = await OtpCode.hasVerified(trimmedEmail, "register");
         if (!otpVerified) {

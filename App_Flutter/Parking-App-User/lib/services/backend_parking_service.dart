@@ -278,6 +278,7 @@ class BackendParkingService {
     String reservationType = 'hourly',
     String vehicleType = 'motorbike',
     String? note,
+    String? paymentMethod,
   }) async {
     final response = await _client.post(
       '/parking/reservations',
@@ -290,6 +291,7 @@ class BackendParkingService {
         'estimated_fee': estimatedFee,
         'reservation_type': reservationType,
         'vehicle_type': vehicleType,
+        if (paymentMethod != null) 'payment_method': paymentMethod,
         if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
       },
     );
@@ -515,5 +517,22 @@ class BackendParkingService {
     }
 
     return data;
+  }
+
+  Future<Map<String, dynamic>> payAllDebts({String? licensePlate}) async {
+    try {
+      final response = await _client.post(
+        '/auth/wallet/pay-debts',
+        data: licensePlate != null ? {'license_plate': licensePlate} : null,
+      );
+      final body = response.data;
+      if (body == null || body['success'] != true) {
+        throw BackendException(body?['message'] ?? 'Thanh toán nợ thất bại');
+      }
+      return body;
+    } catch (e) {
+      if (e is BackendException) rethrow;
+      throw BackendException('Lỗi thanh toán: ${e.toString()}');
+    }
   }
 }

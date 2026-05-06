@@ -26,6 +26,8 @@ void main() {
         accountName: null,
         paymentExpiredAt: null,
         paymentStatus: 'paid',
+        imageUrl: null,
+        imageUrlOut: null,
       );
 
       final payment = ReservationPaymentDto(
@@ -72,6 +74,8 @@ void main() {
         accountName: null,
         paymentExpiredAt: null,
         paymentStatus: 'paid',
+        imageUrl: null,
+        imageUrlOut: null,
       );
 
       final data = ReceiptDocumentData.fromSession(session: session);

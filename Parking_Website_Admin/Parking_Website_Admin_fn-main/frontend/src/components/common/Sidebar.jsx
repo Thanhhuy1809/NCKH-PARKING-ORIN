@@ -8,6 +8,7 @@ const Sidebar = ({ isOpen, onClose }) => {
     { to: "/parking-overview", label: "Toàn bộ trong bãi" },
     { to: "/paid", label: "Đã thanh toán" },
     { to: "/debt", label: "Chưa thanh toán" },
+    { to: "/vehicle-lookup", label: "🔍 Tra cứu biển số" },
     { to: "/accounts", label: "Tài khoản" },
   ];
 

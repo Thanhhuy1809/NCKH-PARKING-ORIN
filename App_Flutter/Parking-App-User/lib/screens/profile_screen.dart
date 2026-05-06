@@ -9,6 +9,7 @@ import 'license_plates_screen.dart';
 import 'login_screen.dart';
 import 'notifications_screen.dart';
 import 'transaction_history_screen.dart';
+import 'wallet_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -452,6 +453,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  _buildSettingItem(
+                    context,
+                    Icons.account_balance_wallet_outlined,
+                    'Ví của tôi',
+                    () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const WalletScreen(),
+                      ),
+                    ),
+                    iconColor: AppColors.primary,
+                  ),
+                  const SizedBox(height: 10),
                   _buildSettingItem(
                     context,
                     Icons.notifications_outlined,

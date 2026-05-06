@@ -46,4 +46,13 @@ router.get("/reservations", authenticate, AuthController.listMyReservations);
 router.get("/sessions", authenticate, AuthController.listMySessions);
 router.get("/stats", authenticate, AuthController.getMyStats);
 
+// Wallet (ví điện tử)
+const WalletController = require("../controllers/walletController");
+router.get("/wallet", authenticate, WalletController.getWallet);
+router.post("/wallet/auto-pay", authenticate, WalletController.toggleAutoPay);
+router.post("/wallet/topup", authenticate, WalletController.topup);
+router.post("/wallet/topup/verify", authenticate, WalletController.verifyTopup);
+router.get("/wallet/history", authenticate, WalletController.getHistory);
+router.post("/wallet/pay-debts", authenticate, WalletController.payAllDebts);
+
 module.exports = router;

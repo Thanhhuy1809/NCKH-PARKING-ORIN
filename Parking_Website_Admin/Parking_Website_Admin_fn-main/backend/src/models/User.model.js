@@ -28,6 +28,18 @@ const User = sequelize.define(
       allowNull: true,
       defaultValue: null,
     },
+    balance: {
+      type: DataTypes.DECIMAL(12, 2),
+      allowNull: false,
+      defaultValue: 0,
+      comment: "Số dư ví người dùng (VND)",
+    },
+    auto_pay_enabled: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      comment: "Bật/tắt thanh toán tự động khi xe ra",
+    },
     created_at: {
       type: DataTypes.DATE,
       allowNull: false,

@@ -550,6 +550,153 @@ class AdminController {
       message: "Đăng xuất thành công",
     });
   }
+
+  /**
+   * Tra cứu thông tin chủ xe theo biển số
+   * GET /api/admin/vehicle-lookup/:plate
+   */
+  static async vehicleLookupByPlate(req, res, next) {
+    try {
+      const rawPlate = (req.params.plate || "").toString().trim().toUpperCase();
+      if (!rawPlate) {
+        return errorResponse(res, "Vui lòng nhập biển số xe", 400);
+      }
+
+      // Compact plate for flexible matching
+      const compactInput = rawPlate.replace(/[^A-Z0-9]/g, "");
+
+      // Find all UserVehicle records matching this plate
+      const allVehicles = await UserVehicle.findAll({
+        attributes: ["id", "user_id", "license_plate", "vehicle_type", "is_default", "created_at"],
+      });
+
+      const matchedVehicle = allVehicles.find((v) => {
+        const compact = (v.license_plate || "").replace(/[^A-Z0-9]/g, "").toUpperCase();
+        return compact === compactInput;
+      });
+
+      if (!matchedVehicle) {
+        // Biển số chưa được đăng ký — trả về lịch sử session nếu có
+        const sessions = await ParkingSession.findAll({
+          where: { license_plate: rawPlate },
+          order: [["time_in", "DESC"]],
+          limit: 50,
+        });
+
+        // Thử tìm theo compact
+        let sessionsCompact = [];
+        if (!sessions.length) {
+          const allSessions = await ParkingSession.findAll({
+            order: [["time_in", "DESC"]],
+            limit: 1000,
+          });
+          sessionsCompact = allSessions.filter((s) => {
+            const compact = (s.license_plate || "").replace(/[^A-Z0-9]/g, "").toUpperCase();
+            return compact === compactInput;
+          }).slice(0, 50);
+        }
+
+        return successResponse(res, {
+          registered: false,
+          message: "Biển số xe chưa được đăng ký thông tin trên hệ thống",
+          license_plate: rawPlate,
+          user: null,
+          vehicles: [],
+          session_history: sessions.length ? sessions : sessionsCompact,
+        });
+      }
+
+      // Tìm thấy — lấy thông tin user
+      const user = await User.findByPk(matchedVehicle.user_id, {
+        attributes: ["id", "phone", "full_name", "email", "balance", "auto_pay_enabled", "created_at"],
+      });
+
+      if (!user) {
+        return successResponse(res, {
+          registered: false,
+          message: "Biển số xe chưa được đăng ký thông tin trên hệ thống",
+          license_plate: rawPlate,
+          user: null,
+          vehicles: [],
+          session_history: [],
+        });
+      }
+
+      // Lấy tất cả xe của user
+      const userVehicles = await UserVehicle.findAll({
+        where: { user_id: user.id },
+        attributes: ["id", "license_plate", "vehicle_type", "is_default", "created_at"],
+        order: [["is_default", "DESC"], ["created_at", "DESC"]],
+      });
+
+      // Lấy lịch sử gửi xe cho tất cả biển số của user
+      const allPlates = userVehicles.map((v) => v.license_plate).filter(Boolean);
+      const compactPlates = allPlates.map((p) => (p || "").replace(/[^A-Z0-9]/g, "").toUpperCase());
+
+      const allSessionsRaw = await ParkingSession.findAll({
+        order: [["time_in", "DESC"]],
+        limit: 2000,
+      });
+
+      const sessionHistory = allSessionsRaw
+        .filter((s) => {
+          const sc = (s.license_plate || "").replace(/[^A-Z0-9]/g, "").toUpperCase();
+          return compactPlates.includes(sc);
+        })
+        .slice(0, 100);
+
+      // Tính tổng nợ
+      const totalDebt = sessionHistory
+        .filter((s) => s.status === "DEBT" || s.status === "UNPAID")
+        .reduce((sum, s) => sum + (parseFloat(s.amount) || 0), 0);
+
+      // Tổng đã thanh toán
+      const totalPaid = sessionHistory
+        .filter((s) => s.status === "PAID")
+        .reduce((sum, s) => sum + (parseFloat(s.amount) || 0), 0);
+
+      return successResponse(res, {
+        registered: true,
+        message: "Tìm thấy thông tin chủ xe",
+        license_plate: rawPlate,
+        user: {
+          id: user.id,
+          phone: user.phone,
+          full_name: user.full_name,
+          email: user.email,
+          balance: parseFloat(user.balance) || 0,
+          auto_pay_enabled: Boolean(user.auto_pay_enabled),
+          created_at: user.created_at,
+        },
+        vehicles: userVehicles.map((v) => ({
+          id: v.id,
+          license_plate: v.license_plate,
+          vehicle_type: v.vehicle_type,
+          is_default: Boolean(v.is_default),
+          created_at: v.created_at,
+        })),
+        summary: {
+          total_sessions: sessionHistory.length,
+          total_paid: totalPaid,
+          total_debt: totalDebt,
+          currently_parking: sessionHistory.filter((s) => s.status === "IN_PARKING").length,
+        },
+        session_history: sessionHistory.map((s) => ({
+          id: s.id,
+          license_plate: s.license_plate,
+          vehicle_type: s.vehicle_type,
+          status: s.status,
+          payment_status: s.payment_status,
+          amount: s.amount,
+          time_in: s.time_in,
+          time_out: s.time_out,
+          source: s.source,
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 module.exports = AdminController;

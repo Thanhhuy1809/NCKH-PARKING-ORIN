@@ -192,10 +192,98 @@ class BackendUserService {
       return {'total_sessions': 0, 'total_paid': 0, 'currently_parking': 0};
     }
 
+    final ts = data['total_sessions'];
+    final tp = data['total_paid'];
+    final cp = data['currently_parking'];
     return {
-      'total_sessions': (data['total_sessions'] as num?)?.toInt() ?? 0,
-      'total_paid': (data['total_paid'] as num?)?.toInt() ?? 0,
-      'currently_parking': (data['currently_parking'] as num?)?.toInt() ?? 0,
+      'total_sessions': (ts is num) ? ts.toInt() : (int.tryParse(ts?.toString() ?? '') ?? 0),
+      'total_paid': (tp is num) ? tp.toInt() : (int.tryParse(tp?.toString() ?? '') ?? 0),
+      'currently_parking': (cp is num) ? cp.toInt() : (int.tryParse(cp?.toString() ?? '') ?? 0),
     };
+  }
+
+  // ══════════════════════════════════════
+  // Wallet (Ví điện tử)
+  // ══════════════════════════════════════
+
+  /// Lấy số dư ví và trạng thái auto-pay
+  Future<Map<String, dynamic>> getWallet() async {
+    final response = await _client.get('/auth/wallet');
+    final body = response.data;
+    if (body is! Map<String, dynamic>) {
+      return {'balance': 0.0, 'auto_pay_enabled': false};
+    }
+    final data = body['data'];
+    if (data is! Map<String, dynamic>) {
+      return {'balance': 0.0, 'auto_pay_enabled': false};
+    }
+    final rawBal = data['balance'];
+    final balance = (rawBal is num) ? rawBal.toDouble() : (double.tryParse(rawBal?.toString() ?? '') ?? 0.0);
+    return {
+      'balance': balance,
+      'auto_pay_enabled': data['auto_pay_enabled'] == true,
+    };
+  }
+
+  /// Bật/tắt thanh toán tự động
+  Future<bool> toggleAutoPay(bool enabled) async {
+    final response = await _client.post(
+      '/auth/wallet/auto-pay',
+      data: {'enabled': enabled},
+    );
+    final body = response.data;
+    if (body is! Map<String, dynamic>) return false;
+    final data = body['data'];
+    if (data is! Map<String, dynamic>) return false;
+    return data['auto_pay_enabled'] == true;
+  }
+
+  /// Nạp tiền vào ví → trả về payment_code và qr_code_url
+  Future<Map<String, dynamic>> topupWallet(double amount) async {
+    final response = await _client.post(
+      '/auth/wallet/topup',
+      data: {'amount': amount},
+    );
+    final body = response.data;
+    if (body is! Map<String, dynamic>) {
+      throw const BackendException('Phản hồi nạp tiền không hợp lệ');
+    }
+    final data = body['data'];
+    if (data is! Map<String, dynamic>) {
+      throw const BackendException('Phản hồi nạp tiền không hợp lệ');
+    }
+    return data;
+  }
+
+  /// Xác minh nạp tiền (polling SePay)
+  Future<Map<String, dynamic>> verifyTopup(String paymentCode) async {
+    final response = await _client.post(
+      '/auth/wallet/topup/verify',
+      data: {'payment_code': paymentCode},
+    );
+    final body = response.data;
+    if (body is! Map<String, dynamic>) {
+      return {'status': 'pending'};
+    }
+    final data = body['data'];
+    if (data is! Map<String, dynamic>) {
+      return {'status': 'pending'};
+    }
+    return data;
+  }
+
+  /// Lịch sử giao dịch ví
+  Future<List<Map<String, dynamic>>> getWalletHistory({int limit = 50}) async {
+    final response = await _client.get(
+      '/auth/wallet/history',
+      queryParameters: {'limit': limit},
+    );
+    final body = response.data;
+    if (body is! Map<String, dynamic>) return [];
+    final data = body['data'];
+    if (data is! Map<String, dynamic>) return [];
+    final transactions = data['transactions'];
+    if (transactions is! List) return [];
+    return transactions.whereType<Map<String, dynamic>>().toList();
   }
 }

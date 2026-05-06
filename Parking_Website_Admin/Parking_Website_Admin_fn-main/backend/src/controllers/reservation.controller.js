@@ -254,6 +254,7 @@ class ReservationController {
         spot_number,
         zone,
         location,
+        payment_method,
       } = req.body || {};
 
       const plate = normalizePlate(license_plate);
@@ -411,12 +412,39 @@ class ReservationController {
 
       let payment = null;
       if (fee > 0) {
-        const result = await createOrRefreshReservationPayment({
-          reservationId: reservation.id,
-          amount: fee,
-          description: `Dat cho ${plate}`,
-        });
-        payment = toPublicReservationPayment(result.payment);
+        if (payment_method === "wallet" && req.user?.userId) {
+          const WalletController = require("./walletController");
+          const deductResult = await WalletController.deductForReservation(
+            req.user.userId,
+            reservation.id,
+            fee,
+            plate,
+          );
+
+          if (deductResult.success) {
+            await reservation.update({ status: "active" });
+            payment = {
+              status: "paid",
+              amount: fee,
+              payment_method: "wallet",
+            };
+          } else {
+            // Ví không đủ → fallback QR
+            const result = await createOrRefreshReservationPayment({
+              reservationId: reservation.id,
+              amount: fee,
+              description: `Dat cho ${plate}`,
+            });
+            payment = toPublicReservationPayment(result.payment);
+          }
+        } else {
+          const result = await createOrRefreshReservationPayment({
+            reservationId: reservation.id,
+            amount: fee,
+            description: `Dat cho ${plate}`,
+          });
+          payment = toPublicReservationPayment(result.payment);
+        }
       } else {
         // Không có phí → coi như đã thanh toán để hiển thị trên web
         await reservation.update({ status: "active" });

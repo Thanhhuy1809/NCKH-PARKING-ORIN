@@ -292,24 +292,90 @@ class ParkingSessionController {
 
       const amount = calculateFeeByMinutes(minutes, session.vehicle_type);
 
+      // ── Auto-Pay: trừ tiền tự động từ ví nếu user bật ──
+      let autoPayResult = null;
+      let finalStatus = amount > 0 ? "WAIT_PAYMENT" : "PAID";
+      let finalPaymentStatus = amount > 0 ? "pending" : "paid";
+
+      if (amount > 0) {
+        try {
+          const UserVehicle = require("../models/UserVehicle.model");
+          const User = require("../models/User.model");
+
+          const compactPlate = (session.license_plate || "")
+            .replace(/[^A-Z0-9]/g, "")
+            .toUpperCase();
+
+          const allVehicles = await UserVehicle.findAll({
+            attributes: ["user_id", "license_plate"],
+          });
+
+          const matchedVehicle = allVehicles.find((v) => {
+            const vc = (v.license_plate || "")
+              .replace(/[^A-Z0-9]/g, "")
+              .toUpperCase();
+            return vc === compactPlate;
+          });
+
+          if (matchedVehicle) {
+            const owner = await User.findByPk(matchedVehicle.user_id, {
+              attributes: ["id", "balance", "auto_pay_enabled"],
+            });
+
+            if (owner && owner.auto_pay_enabled) {
+              const WalletController = require("./walletController");
+              autoPayResult = await WalletController.processAutoPayment(
+                owner.id,
+                session.id,
+                amount,
+              );
+
+              if (autoPayResult.success) {
+                finalStatus = "PAID";
+                finalPaymentStatus = "paid";
+                console.log(
+                  `[Checkout] Auto-pay OK: ${session.license_plate} | ${amount}đ | Còn lại: ${autoPayResult.balance_after}đ`,
+                );
+              } else if (autoPayResult.reason === "insufficient_balance") {
+                finalStatus = "DEBT";
+                finalPaymentStatus = "unpaid";
+                console.log(
+                  `[Checkout] Auto-pay FAIL: ${session.license_plate} | Thiếu tiền (cần ${amount}đ, có ${autoPayResult.balance}đ) → DEBT`,
+                );
+              }
+            }
+          }
+        } catch (autoPayErr) {
+          console.error("[Checkout] Auto-pay check error:", autoPayErr.message);
+        }
+      }
+
       // Cập nhật
       await session.update({
         time_out,
-        status: "WAIT_PAYMENT",
+        status: finalStatus,
+        payment_status: finalPaymentStatus,
         amount,
       });
+
+      // Nếu auto-pay thành công thì trả về thêm thông tin auto_pay
+      const responseData = {
+        ...session.toJSON(),
+        parking_duration_minutes: minutes,
+        amount_formatted: new Intl.NumberFormat("vi-VN", {
+          style: "currency",
+          currency: "VND",
+        }).format(amount),
+      };
+
+      if (autoPayResult) {
+        responseData.auto_pay = autoPayResult;
+      }
 
       res.json({
         success: true,
         message: "Tính phí thành công",
-        data: {
-          ...session.toJSON(),
-          parking_duration_minutes: minutes,
-          amount_formatted: new Intl.NumberFormat("vi-VN", {
-            style: "currency",
-            currency: "VND",
-          }).format(amount),
-        },
+        data: responseData,
       });
     } catch (error) {
       console.error("checkoutSession error:", error);

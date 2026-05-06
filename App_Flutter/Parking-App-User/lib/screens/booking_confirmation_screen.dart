@@ -5,6 +5,7 @@ import '../constants/app_colors.dart';
 import '../models/backend/parking_reservation_dto.dart';
 import '../models/backend/reservation_payment_dto.dart';
 import '../services/backend_parking_service.dart';
+import '../services/backend_user_service.dart';
 import 'main_navigation.dart';
 
 enum _BookingView { confirm, payment, success }
@@ -40,6 +41,7 @@ class _BookingConfirmationScreenState extends State<BookingConfirmationScreen> {
   _BookingView _view = _BookingView.confirm;
 
   final BackendParkingService _parkingService = BackendParkingService();
+  final BackendUserService _userService = BackendUserService.instance;
   bool _isSubmitting = false;
   String? _submitError;
   ParkingReservationDto? _createdReservation;
@@ -53,6 +55,37 @@ class _BookingConfirmationScreenState extends State<BookingConfirmationScreen> {
   Timer? _pollTimer;
   Timer? _countdownTimer;
   int _remainingSeconds = 0;
+
+  // Payment method: 'qr' or 'wallet'
+  String _selectedPaymentMethod = 'qr';
+  double _walletBalance = 0;
+  bool _isLoadingWallet = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWalletBalance();
+  }
+
+  Future<void> _loadWalletBalance() async {
+    try {
+      final wallet = await _userService.getWallet();
+      if (mounted) {
+        setState(() {
+          _walletBalance = _safeDouble(wallet['balance']);
+          _isLoadingWallet = false;
+          // Auto-select wallet if sufficient balance
+          if (_walletBalance >= widget.fee) {
+            _selectedPaymentMethod = 'wallet';
+          }
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoadingWallet = false);
+      }
+    }
+  }
 
   String _normalizePaymentStatus(String status) {
     return status.trim().toLowerCase();
@@ -155,6 +188,7 @@ class _BookingConfirmationScreenState extends State<BookingConfirmationScreen> {
         reservationType: widget.reservationType,
         vehicleType: widget.vehicleType,
         note: widget.note,
+        paymentMethod: _selectedPaymentMethod,
       );
 
       final reservation = result.reservation;
@@ -944,7 +978,7 @@ class _BookingConfirmationScreenState extends State<BookingConfirmationScreen> {
               ),
             ),
             const SizedBox(height: 20),
-            // Payment method
+            // Payment method selection
             const Align(
               alignment: Alignment.centerLeft,
               child: Text(
@@ -957,27 +991,146 @@ class _BookingConfirmationScreenState extends State<BookingConfirmationScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.greyLight),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.qr_code_2, size: 22, color: AppColors.primary),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text(
-                      'SePay QR (chuyển khoản nhanh)',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+
+            // Wallet option
+            GestureDetector(
+              onTap: _walletBalance >= widget.fee
+                  ? () => setState(() => _selectedPaymentMethod = 'wallet')
+                  : null,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _selectedPaymentMethod == 'wallet'
+                        ? AppColors.primary
+                        : AppColors.greyLight,
+                    width: _selectedPaymentMethod == 'wallet' ? 2 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _selectedPaymentMethod == 'wallet'
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                      size: 22,
+                      color: _selectedPaymentMethod == 'wallet'
+                          ? AppColors.primary
+                          : (_walletBalance >= widget.fee
+                              ? AppColors.textSecondary
+                              : AppColors.greyLight),
+                    ),
+                    const SizedBox(width: 12),
+                    const Icon(
+                      Icons.account_balance_wallet,
+                      size: 22,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Ví của tôi',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            _isLoadingWallet
+                                ? 'Đang tải...'
+                                : 'Số dư: ${_formatCurrency(_walletBalance.round())}đ',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: _walletBalance >= widget.fee
+                                  ? AppColors.success
+                                  : AppColors.error,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    if (_walletBalance < widget.fee)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.errorLight,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Không đủ',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.error,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // QR option
+            GestureDetector(
+              onTap: () => setState(() => _selectedPaymentMethod = 'qr'),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _selectedPaymentMethod == 'qr'
+                        ? AppColors.primary
+                        : AppColors.greyLight,
+                    width: _selectedPaymentMethod == 'qr' ? 2 : 1,
                   ),
-                ],
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _selectedPaymentMethod == 'qr'
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                      size: 22,
+                      color: _selectedPaymentMethod == 'qr'
+                          ? AppColors.primary
+                          : AppColors.textSecondary,
+                    ),
+                    const SizedBox(width: 12),
+                    Icon(Icons.qr_code_2, size: 22, color: AppColors.primary),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'SePay QR (chuyển khoản nhanh)',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            'Quét mã QR để chuyển khoản',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 28),
@@ -1337,5 +1490,11 @@ class _BookingConfirmationScreenState extends State<BookingConfirmationScreen> {
       buffer.write(str[i]);
     }
     return buffer.toString();
+  }
+
+  double _safeDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString()) ?? 0.0;
   }
 }

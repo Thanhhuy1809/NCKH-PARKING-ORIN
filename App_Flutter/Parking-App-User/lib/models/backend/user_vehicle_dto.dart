@@ -27,7 +27,7 @@ class UserVehicleDto {
     }
 
     return UserVehicleDto(
-      id: (json['id'] as num?)?.toInt() ?? 0,
+      id: (json['id'] is num) ? (json['id'] as num).toInt() : (int.tryParse(json['id']?.toString() ?? '') ?? 0),
       licensePlate: (json['licensePlate'] ?? json['license_plate'] ?? '')
           .toString(),
       vehicleType: (json['vehicleType'] ?? json['vehicle_type'] ?? 'motorbike')

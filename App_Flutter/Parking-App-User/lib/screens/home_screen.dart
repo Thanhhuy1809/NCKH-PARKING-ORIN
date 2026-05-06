@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 import '../models/backend/parking_session_dto.dart';
 import '../models/backend/user_vehicle_dto.dart';
+import '../services/backend_parking_service.dart';
 import '../services/backend_user_service.dart';
 import 'license_plates_screen.dart';
 import 'notifications_screen.dart';
 import 'qr_payment_screen.dart';
 import 'vehicle_detail_screen.dart';
+import 'wallet_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -19,6 +21,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final BackendUserService _userService = BackendUserService.instance;
+  final BackendParkingService _parkingService = BackendParkingService();
 
   int _selectedPlateIndex = 0;
   bool _isLoadingProfile = false;
@@ -29,6 +32,10 @@ class _HomeScreenState extends State<HomeScreen> {
   List<UserVehicleDto> _vehicles = const [];
   List<ParkingSessionDto> _sessions = const [];
   Timer? _sessionRefreshTimer;
+
+  // Wallet
+  double _walletBalance = 0;
+  bool _autoPayEnabled = false;
 
   int get _safeSelectedPlateIndex {
     if (_vehicles.isEmpty) return 0;
@@ -262,13 +269,30 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _loadWallet() async {
+    try {
+      final wallet = await _userService.getWallet();
+      if (mounted) {
+        setState(() {
+          final rawBal = wallet['balance'];
+          _walletBalance = (rawBal is num)
+              ? rawBal.toDouble()
+              : (double.tryParse(rawBal?.toString() ?? '') ?? 0);
+          _autoPayEnabled = wallet['auto_pay_enabled'] == true;
+        });
+      }
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
     _loadProfile();
     _loadSessions();
+    _loadWallet();
     _sessionRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       _loadSessions(silent: true);
+      _loadWallet();
       if (mounted) {
         setState(() {});
       }
@@ -381,6 +405,411 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _payAllDebts(double amount) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Thanh toán tổng nợ'),
+        content: Text(
+          'Bạn có chắc chắn muốn thanh toán tổng cộng ${_formatCurrency(amount)} bằng số dư ví?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Đồng ý'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+
+    try {
+      final response = await _parkingService.payAllDebts(licensePlate: _selectedPlateLabel);
+      if (!mounted) return;
+      Navigator.pop(context); // close loading
+
+      final data = (response['data'] is Map<String, dynamic>)
+          ? (response['data'] as Map<String, dynamic>)
+          : null;
+      final message = data?['message']?.toString() ?? 'Thanh toán thành công';
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+
+      await _loadSessions(silent: false);
+      await _loadWallet();
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context); // close loading
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll('Exception: ', '')),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  Future<bool> _showTopupQrDialog(
+    String qrUrl,
+    String paymentCode,
+    double amount,
+  ) async {
+    Timer? pollTimer;
+    bool verified = false;
+
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            pollTimer ??= Timer.periodic(const Duration(seconds: 5), (_) async {
+              if (verified) return;
+              try {
+                final status = await _userService.verifyTopup(paymentCode);
+                if (status['status'] == 'completed') {
+                  verified = true;
+                  pollTimer?.cancel();
+                  if (ctx.mounted) {
+                    Navigator.of(ctx).pop(true);
+                  }
+                }
+              } catch (_) {}
+            });
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: Row(
+                children: [
+                  const Icon(Icons.qr_code_2, color: Colors.blue, size: 28),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Chuyển khoản ${_formatCurrency(amount)}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.blue[50],
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.blue[200]!),
+                      ),
+                      child: Column(
+                        children: [
+                          const Text(
+                            'Quét mã QR bên dưới để chuyển khoản',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 13, color: Colors.blue),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Nội dung CK: $paymentCode',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.black87,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.network(
+                        qrUrl,
+                        width: 260,
+                        height: 260,
+                        fit: BoxFit.contain,
+                        loadingBuilder: (_, child, progress) {
+                          if (progress == null) return child;
+                          return const SizedBox(
+                            width: 260,
+                            height: 260,
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        },
+                        errorBuilder: (_, __, ___) => Container(
+                          width: 260,
+                          height: 260,
+                          color: Colors.grey[200],
+                          child: const Center(child: Text('Không tải được QR')),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.orange[700],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Đang chờ thanh toán...',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.orange[700],
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    pollTimer?.cancel();
+                    Navigator.of(ctx).pop(false);
+                  },
+                  child: const Text('Đóng'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    pollTimer?.cancel();
+    return result == true || verified;
+  }
+
+  Future<void> _payAllDebtsViaSepayQr(double totalDebt) async {
+    if (totalDebt <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Không có công nợ để thanh toán')),
+      );
+      return;
+    }
+
+    var topupAmount = totalDebt;
+    const minTopup = 10000.0;
+    const maxTopup = 10000000.0;
+    if (topupAmount < minTopup) topupAmount = minTopup;
+    if (topupAmount > maxTopup) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Số tiền vượt quá giới hạn nạp (10.000.000đ)'),
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Thanh toán công nợ bằng QR SePay'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Tổng công nợ: ${_formatCurrency(totalDebt)}'),
+            Text('Số dư ví hiện tại: ${_formatCurrency(_walletBalance)}'),
+            const SizedBox(height: 8),
+            Text('Sẽ nạp: ${_formatCurrency(topupAmount)}'),
+            if (topupAmount > totalDebt) ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Lưu ý: SePay nạp tối thiểu 10.000đ. Phần dư sẽ được giữ trong ví.',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Tiếp tục'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true || !mounted) return;
+
+    try {
+      final topup = await _userService.topupWallet(topupAmount);
+      if (!mounted) return;
+      final qrUrl = topup['qr_code_url']?.toString();
+      final paymentCode = topup['payment_code']?.toString() ?? '';
+
+      if (qrUrl == null || qrUrl.isEmpty || paymentCode.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không tạo được mã QR. Vui lòng thử lại.'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+        return;
+      }
+
+      final topupCompleted = await _showTopupQrDialog(
+        qrUrl,
+        paymentCode,
+        topupAmount,
+      );
+      if (!topupCompleted || !mounted) return;
+
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
+
+      try {
+        final response = await _parkingService.payAllDebts(licensePlate: _selectedPlateLabel);
+        if (!mounted) return;
+        Navigator.pop(context);
+
+        final data = (response['data'] is Map<String, dynamic>)
+            ? (response['data'] as Map<String, dynamic>)
+            : null;
+        final message = data?['message']?.toString() ?? 'Thanh toán thành công';
+
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+
+        await _loadSessions(silent: false);
+        await _loadWallet();
+      } catch (e) {
+        if (!mounted) return;
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceAll('Exception: ', '')),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceAll('Exception: ', '')),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  void _showPaymentBottomSheet(ParkingSessionDto session, double totalDebt) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'CHỌN PHƯƠNG THỨC THANH TOÁN',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                // Option 1: Ví
+                ListTile(
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _payAllDebts(totalDebt);
+                  },
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFE3F2FD),
+                    child: Icon(
+                      Icons.account_balance_wallet,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  title: const Text(
+                    'Thanh toán bằng Ví',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text('Tổng chi phí: ${_formatCurrency(totalDebt)}'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+                const Divider(),
+                // Option 2: QR SePay
+                ListTile(
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await _payAllDebtsViaSepayQr(totalDebt);
+                  },
+                  leading: const CircleAvatar(
+                    backgroundColor: Color(0xFFE8F5E9),
+                    child: Icon(Icons.qr_code_2, color: Colors.green),
+                  ),
+                  title: const Text(
+                    'Thanh toán bằng QR SePay',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text('Tổng chi phí: ${_formatCurrency(totalDebt)}'),
+                  trailing: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final activeSession = _selectedActiveSession;
@@ -391,6 +820,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final selectedDebtSessions = _selectedDebtSessions;
     final selectedPaidSessions = _selectedPaidSessions;
     final totalDebt = _selectedTotalDebt;
+    final totalDebtForPayment = _sessions.fold<double>(0, (sum, session) {
+      if (!_isDebtStatus(session.status)) return sum;
+      final amount = session.amount;
+      if (amount <= 0) return sum;
+      return sum + amount;
+    });
     final currentPlate = activeSession == null
         ? _selectedPlateLabel
         : (_selectedPlateLabel == '--'
@@ -514,17 +949,144 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
+
+                        // ── WALLET BALANCE CARD ──
+                        GestureDetector(
+                          onTap: () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const WalletScreen(),
+                              ),
+                            );
+                            if (mounted) _loadWallet();
+                          },
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  Colors.white.withValues(alpha: 0.2),
+                                  Colors.white.withValues(alpha: 0.08),
+                                ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.25),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.2),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(
+                                    Icons.account_balance_wallet,
+                                    color: Colors.white,
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Số dư ví',
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.75,
+                                          ),
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                      Text(
+                                        _formatCurrency(_walletBalance),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (_autoPayEnabled)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    margin: const EdgeInsets.only(right: 8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.greenAccent.withValues(
+                                        alpha: 0.25,
+                                      ),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      '⚡ Auto',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.add,
+                                        size: 16,
+                                        color: AppColors.primary,
+                                      ),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'Nạp tiền',
+                                        style: TextStyle(
+                                          color: AppColors.primary,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
 
                         // Active parking card
                         GestureDetector(
                           onTap: () {
                             if (activeSession != null) {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => VehicleDetailScreen(session: activeSession),
-                                ),
+                              _showPaymentBottomSheet(
+                                activeSession,
+                                totalDebtForPayment,
                               );
                             }
                           },
@@ -543,195 +1105,196 @@ class _HomeScreenState extends State<HomeScreen> {
                               ],
                             ),
                             child: Column(
-                            children: [
-                              Row(
-                                children: [
-                                  // Status badge
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
+                              children: [
+                                Row(
+                                  children: [
+                                    // Status badge
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE8F5E9),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 6,
+                                            height: 6,
+                                            decoration: BoxDecoration(
+                                              color: activeStatusColor,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            activeStatusLabel,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                              color: activeStatusColor,
+                                              letterSpacing: 0.3,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFE8F5E9),
-                                      borderRadius: BorderRadius.circular(12),
+                                    const Spacer(),
+                                    Text(
+                                      'Session #${activeSession?.id ?? '-'}',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: AppColors.textSecondary,
+                                      ),
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        Container(
-                                          width: 6,
-                                          height: 6,
-                                          decoration: BoxDecoration(
-                                            color: activeStatusColor,
-                                            shape: BoxShape.circle,
+                                        Text(
+                                          currentPlate,
+                                          style: const TextStyle(
+                                            fontSize: 28,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.primary,
+                                            letterSpacing: 1,
                                           ),
                                         ),
-                                        const SizedBox(width: 4),
+                                        const SizedBox(height: 2),
                                         Text(
-                                          activeStatusLabel,
+                                          'Vào lúc: $timeIn',
                                           style: TextStyle(
-                                            fontSize: 10,
+                                            fontSize: 13,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const Spacer(),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          duration,
+                                          style: TextStyle(
+                                            fontSize: 24,
                                             fontWeight: FontWeight.bold,
-                                            color: activeStatusColor,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Thời gian đỗ',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                const Divider(height: 1),
+                                const SizedBox(height: 14),
+                                Row(
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'TỔNG CẦN THANH TOÁN',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textSecondary,
                                             letterSpacing: 0.3,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          totalDebtText,
+                                          style: TextStyle(
+                                            fontSize: 24,
+                                            fontWeight: FontWeight.bold,
+                                            color: totalDebt > 0
+                                                ? AppColors.warning
+                                                : AppColors.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const Spacer(),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primary.withValues(
+                                          alpha: 0.08,
+                                        ),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: const Text(
+                                        'Chọn phiên bên dưới để thanh toán',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.primary,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (totalDebt > 0) ...[
+                                  const SizedBox(height: 12),
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.warning.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.warning_amber_rounded,
+                                          size: 18,
+                                          color: AppColors.warning,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Tổng công nợ: $totalDebtText (${selectedDebtSessions.length} phiên chưa trả)',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              color: AppColors.warning,
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  const Spacer(),
-                                  Text(
-                                    'Session #${activeSession?.id ?? '-'}',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
                                 ],
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        currentPlate,
-                                        style: const TextStyle(
-                                          fontSize: 28,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.primary,
-                                          letterSpacing: 1,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        'Vào lúc: $timeIn',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const Spacer(),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        duration,
-                                        style: TextStyle(
-                                          fontSize: 24,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                      Text(
-                                        'Thời gian đỗ',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 14),
-                              const Divider(height: 1),
-                              const SizedBox(height: 14),
-                              Row(
-                                children: [
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'TỔNG CẦN THANH TOÁN',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.textSecondary,
-                                          letterSpacing: 0.3,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        totalDebtText,
-                                        style: TextStyle(
-                                          fontSize: 24,
-                                          fontWeight: FontWeight.bold,
-                                          color: totalDebt > 0
-                                              ? AppColors.warning
-                                              : AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const Spacer(),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.primary.withValues(
-                                        alpha: 0.08,
-                                      ),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: const Text(
-                                      'Chọn phiên bên dưới để thanh toán',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: AppColors.primary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (totalDebt > 0) ...[
-                                const SizedBox(height: 12),
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.warning.withValues(
-                                      alpha: 0.12,
-                                    ),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.warning_amber_rounded,
-                                        size: 18,
-                                        color: AppColors.warning,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          'Tổng công nợ: $totalDebtText (${selectedDebtSessions.length} phiên chưa trả)',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: AppColors.warning,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
                               ],
-                            ],
+                            ),
                           ),
-                        ),
                         ),
                       ],
                     ),
@@ -863,16 +1426,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       final vehicle = _vehicles[index];
                       final selected = _selectedPlateIndex == index;
 
-                      final isMotorbike = vehicle.vehicleType == 'motorbike' || vehicle.vehicleType == 'motorcycle';
+                      final isMotorbike =
+                          vehicle.vehicleType == 'motorbike' ||
+                          vehicle.vehicleType == 'motorcycle';
                       final isBus = vehicle.vehicleType == 'bus';
                       final isTruck = vehicle.vehicleType == 'truck';
                       final iconData = isMotorbike
                           ? Icons.two_wheeler
                           : isBus
-                              ? Icons.directions_bus
-                              : isTruck
-                                  ? Icons.local_shipping
-                                  : Icons.directions_car;
+                          ? Icons.directions_bus
+                          : isTruck
+                          ? Icons.local_shipping
+                          : Icons.directions_car;
 
                       return GestureDetector(
                         onTap: () =>

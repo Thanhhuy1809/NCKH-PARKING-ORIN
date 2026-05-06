@@ -50,7 +50,7 @@ class ParkingReservationDto {
     }
 
     return ParkingReservationDto(
-      id: (json['id'] as num?)?.toInt() ?? 0,
+      id: parseInt(json['id']),
       bookingCode: (json['booking_code'] ?? '').toString(),
       licensePlate: (json['license_plate'] ?? '').toString(),
       vehicleType: (json['vehicle_type'] ?? 'motorbike').toString(),

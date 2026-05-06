@@ -77,7 +77,7 @@ class ParkingSessionDto {
     }
 
     return ParkingSessionDto(
-      id: (json['id'] as num?)?.toInt() ?? 0,
+      id: parseNullableInt(json['id']) ?? 0,
       reservationId: parseNullableInt(
         pick(
           json['reservation_id'],
