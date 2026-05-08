@@ -13,12 +13,12 @@ export const validatePlateNumber = (plateNumber) => {
     };
   }
 
-  const cleaned = plateNumber.replace(/\s+/g, "").toUpperCase();
+  const cleaned = plateNumber.replace(/[^A-Z0-9]/gi, "").toUpperCase();
 
   if (!VALIDATION_REGEX.PLATE_NUMBER.test(cleaned)) {
     return {
       isValid: false,
-      message: "Biển số xe không hợp lệ. VD: 30A-12345",
+      message: "Biển số xe không hợp lệ. VD: 30A-12345 hoặc 92G1-41847",
     };
   }
 
@@ -41,7 +41,14 @@ export const validateVehicleType = (vehicleType) => {
     };
   }
 
-  const validTypes = ["car", "motorcycle", "motorbike", "truck", "bus", "other"];
+  const validTypes = [
+    "car",
+    "motorcycle",
+    "motorbike",
+    "truck",
+    "bus",
+    "other",
+  ];
   if (!validTypes.includes(vehicleType)) {
     return {
       isValid: false,
@@ -355,7 +362,7 @@ export const validateForm = (formData, rules) => {
  */
 export const isValidPlateFormat = (plateNumber) => {
   if (!plateNumber) return false;
-  const cleaned = plateNumber.replace(/\s+/g, "").toUpperCase();
+  const cleaned = plateNumber.replace(/[^A-Z0-9]/gi, "").toUpperCase();
   return VALIDATION_REGEX.PLATE_NUMBER.test(cleaned);
 };
 

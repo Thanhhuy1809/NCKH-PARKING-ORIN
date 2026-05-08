@@ -96,7 +96,6 @@ export const STORAGE_KEYS = {
   REMEMBER_ME: "parking_remember_me",
 };
 
-
 // Toast Types
 export const TOAST_TYPES = {
   SUCCESS: "success",
@@ -141,7 +140,9 @@ export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 // Validation Regex
 export const VALIDATION_REGEX = {
-  PLATE_NUMBER: /^[0-9]{2}[A-Z]{1,2}-?\d{4,5}$/i,
+  // VN plates (loose but practical): 2 digits + 1-2 letters + optional digit + 4-5 digits
+  // Accepts inputs with separators when callers compact them (spaces/dots/hyphens).
+  PLATE_NUMBER: /^[0-9]{2}[A-Z]{1,2}[0-9]?[0-9]{4,5}$/i,
   PHONE: /^(0|\+84)[0-9]{9}$/,
   EMAIL: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
 };

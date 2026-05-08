@@ -1,6 +1,7 @@
 const ParkingSession = require("../models/ParkingSession.model");
 const ParkingReservation = require("../models/ParkingReservation.model");
 const { Op } = require("sequelize");
+const { sequelize } = require("../config/database");
 const fs = require("fs");
 const path = require("path");
 const { calculateFeeByTime } = require("../utils/feeCalculator");
@@ -68,20 +69,25 @@ async function findActiveSessionByPlate(plateInput) {
   return null;
 }
 
-async function findActiveReservationByPlate(plateInput) {
+async function findActiveReservationByPlate(plateInput, transaction = null) {
   const target = compactPlate(plateInput);
   if (!target) return null;
 
-  const activeReservations = await ParkingReservation.findAll({
+  const queryOpts = {
     where: {
-      status: "active",
+      status: { [Op.in]: ["active", "upcoming"] },
     },
     order: [
+      // Ưu tiên reservation đã thanh toán (active) trước upcoming
+      ["status", "ASC"],
       ["arrival_time", "ASC"],
       ["created_at", "ASC"],
       ["id", "ASC"],
     ],
-  });
+  };
+  if (transaction) queryOpts.transaction = transaction;
+
+  const activeReservations = await ParkingReservation.findAll(queryOpts);
 
   for (const row of activeReservations) {
     if (compactPlate(row.license_plate) === target) {
@@ -91,8 +97,6 @@ async function findActiveReservationByPlate(plateInput) {
 
   return null;
 }
-
-
 
 // Chỉ lưu cảnh OCR đủ tốt
 const OCR_MIN_CONF = 0.55;
@@ -167,49 +171,73 @@ class AIWebhookController {
       }
       // ────────────────────────────────────────────────────────────
 
-      // Kiểm tra xe có đang gửi trong bãi không
-      const existingSession = await findActiveSessionByPlate(
-        compactNormalizedPlate,
-      );
+      // ── Dùng transaction để tránh race condition (2 camera bắn cùng lúc) ──
+      const t = await sequelize.transaction();
+      let session = null;
+      let matchedReservation = null;
 
-      if (existingSession) {
-        return res.status(409).json({
-          success: false,
-          message: "Xe này đang gửi trong bãi",
-          data: existingSession,
+      try {
+        // Kiểm tra xe có đang gửi trong bãi không (lock rows to prevent race)
+        const activeSessions = await ParkingSession.findAll({
+          where: { status: "IN_PARKING" },
+          transaction: t,
+          lock: t.LOCK.UPDATE,
         });
-      }
 
-      // Nếu xe đã giữ chỗ trước đó, chuyển giữ chỗ -> đã vào bãi
-      const matchedReservation = await findActiveReservationByPlate(
-        compactNormalizedPlate,
-      );
-      if (matchedReservation) {
-        await matchedReservation.update({
-          status: "completed",
-          updated_at: new Date(),
-        });
-      }
+        const existingSession = activeSessions.find(
+          (row) => compactPlate(row.license_plate) === compactNormalizedPlate,
+        );
 
-      // Tạo phiên gửi xe mới
-      const session = await ParkingSession.create({
-        license_plate: compactNormalizedPlate,
-        vehicle_type: vehicle_type || "car",
-        time_in: timestamp ? new Date(timestamp) : new Date(),
-        status: "IN_PARKING",
-        payment_status: "pending",
-        amount: 0,
-        source: "ai_camera",
-        camera_id: camera_id || null,
-        image_url: savedImageUrl,
-        reservation_id: matchedReservation ? matchedReservation.id : null,
-      });
+        if (existingSession) {
+          await t.rollback();
+          return res.status(409).json({
+            success: false,
+            message: "Xe này đang gửi trong bãi",
+            data: existingSession,
+          });
+        }
+
+        // Nếu xe đã giữ chỗ trước đó, chuyển giữ chỗ -> đã vào bãi
+        // Tìm cả reservation 'active' (đã thanh toán) và 'upcoming' (chưa TT)
+        matchedReservation = await findActiveReservationByPlate(
+          compactNormalizedPlate,
+          t,
+        );
+        if (matchedReservation) {
+          await matchedReservation.update(
+            { status: "completed", updated_at: new Date() },
+            { transaction: t },
+          );
+        }
+
+        // Tạo phiên gửi xe mới
+        session = await ParkingSession.create(
+          {
+            license_plate: compactNormalizedPlate,
+            vehicle_type: vehicle_type || "car",
+            time_in: timestamp ? new Date(timestamp) : new Date(),
+            status: "IN_PARKING",
+            payment_status: "pending",
+            amount: 0,
+            source: "ai_camera",
+            camera_id: camera_id || null,
+            image_url: savedImageUrl,
+            reservation_id: matchedReservation ? matchedReservation.id : null,
+          },
+          { transaction: t },
+        );
+
+        await t.commit();
+      } catch (txErr) {
+        await t.rollback();
+        throw txErr;
+      }
 
       console.log(
-        `[AI] Xe vao: ${compactNormalizedPlate} | Camera: ${camera_id}`,
+        `[AI] Xe vao: ${compactNormalizedPlate} | Camera: ${camera_id}${matchedReservation ? ` | Reservation #${matchedReservation.id} → completed` : ""}`,
       );
 
-      // Emit WebSocket event để Web Admin cập nhật realtime
+      // Emit WebSocket event để Web Admin cập nhật realtime (SAU commit)
       const io = req.app.get("io");
       if (io) {
         io.emit("session:created", {
@@ -246,7 +274,8 @@ class AIWebhookController {
       return res.status(500).json({
         success: false,
         message: "Lỗi xử lý xe vào",
-        error: process.env.NODE_ENV === "production" ? undefined : error.message,
+        error:
+          process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -257,7 +286,8 @@ class AIWebhookController {
    */
   async vehicleExit(req, res) {
     try {
-      const { license_plate, camera_id, timestamp, image_url, image_base64 } = req.body;
+      const { license_plate, camera_id, timestamp, image_url, image_base64 } =
+        req.body;
 
       // Lưu ảnh base64 từ Jetson vào file
       let savedImageUrlOut = image_url || null;
@@ -309,27 +339,33 @@ class AIWebhookController {
         timeOut,
       );
 
+      // Dùng biến riêng để tránh mutate object gốc
+      let finalAmount = parkingFee.amount;
+
       // Xử lý trừ tiền nếu đã đặt chỗ và thanh toán trước
       if (session.reservation_id) {
-        const ReservationPayment = require("../models/ReservationPayment.model");
-        const resPayment = await ReservationPayment.findOne({
-          where: { reservation_id: session.reservation_id, status: "paid" }
-        });
-        if (resPayment) {
-          // Trừ đi số tiền đã thanh toán cho đặt chỗ
-          parkingFee.amount = Math.max(0, parkingFee.amount - parseFloat(resPayment.amount));
+        const {
+          getReservationPrepaidAmount,
+        } = require("../services/reservationPrepaidService");
+
+        const prepaid = await getReservationPrepaidAmount(
+          session.reservation_id,
+        );
+
+        if (prepaid.prepaid_amount > 0) {
+          finalAmount = Math.max(0, finalAmount - prepaid.prepaid_amount);
         }
       }
 
-      const nextStatus = parkingFee.amount > 0 ? "WAIT_PAYMENT" : "PAID";
-      const nextPaymentStatus = parkingFee.amount > 0 ? "pending" : "paid";
+      const nextStatus = finalAmount > 0 ? "WAIT_PAYMENT" : "PAID";
+      const nextPaymentStatus = finalAmount > 0 ? "pending" : "paid";
 
       // ── Auto-Pay: trừ tiền tự động từ ví nếu user bật ──
       let autoPayResult = null;
       let finalStatus = nextStatus;
       let finalPaymentStatus = nextPaymentStatus;
 
-      if (parkingFee.amount > 0) {
+      if (finalAmount > 0) {
         try {
           const UserVehicle = require("../models/UserVehicle.model");
           const User = require("../models/User.model");
@@ -340,7 +376,9 @@ class AIWebhookController {
           });
 
           const matchedVehicle = allVehicles.find((v) => {
-            const vc = (v.license_plate || "").replace(/[^A-Z0-9]/g, "").toUpperCase();
+            const vc = (v.license_plate || "")
+              .replace(/[^A-Z0-9]/g, "")
+              .toUpperCase();
             return vc === compactNormalizedPlate;
           });
 
@@ -354,20 +392,20 @@ class AIWebhookController {
               autoPayResult = await WalletController.processAutoPayment(
                 owner.id,
                 session.id,
-                parkingFee.amount,
+                finalAmount,
               );
 
               if (autoPayResult.success) {
                 finalStatus = "PAID";
                 finalPaymentStatus = "paid";
                 console.log(
-                  ` [AI] Auto-pay OK: ${session.license_plate} | ${parkingFee.amount}đ | Còn lại: ${autoPayResult.balance_after}đ`,
+                  ` [AI] Auto-pay OK: ${session.license_plate} | ${finalAmount}đ | Còn lại: ${autoPayResult.balance_after}đ`,
                 );
               } else if (autoPayResult.reason === "insufficient_balance") {
                 finalStatus = "DEBT";
                 finalPaymentStatus = "unpaid";
                 console.log(
-                  ` [AI] Auto-pay FAIL: ${session.license_plate} | Thiếu tiền (cần ${parkingFee.amount}đ, có ${autoPayResult.balance}đ) → DEBT`,
+                  ` [AI] Auto-pay FAIL: ${session.license_plate} | Thiếu tiền (cần ${finalAmount}đ, có ${autoPayResult.balance}đ) → DEBT`,
                 );
               }
               // Nếu auto_pay_disabled hoặc lỗi khác → giữ nguyên WAIT_PAYMENT
@@ -382,14 +420,14 @@ class AIWebhookController {
       // Cập nhật session
       await session.update({
         time_out: timeOut,
-        amount: parkingFee.amount,
+        amount: finalAmount,
         status: finalStatus,
         payment_status: finalPaymentStatus,
         image_url_out: savedImageUrlOut,
       });
 
       console.log(
-        ` [AI] Xe ra: ${session.license_plate} | Phí: ${parkingFee.amount}đ | Camera: ${camera_id}`,
+        ` [AI] Xe ra: ${session.license_plate} | Phí: ${finalAmount}đ (gốc: ${parkingFee.amount}đ) | Camera: ${camera_id}`,
       );
 
       // Emit WebSocket event
@@ -419,7 +457,8 @@ class AIWebhookController {
       return res.status(500).json({
         success: false,
         message: "Lỗi xử lý xe ra",
-        error: process.env.NODE_ENV === "production" ? undefined : error.message,
+        error:
+          process.env.NODE_ENV === "production" ? undefined : error.message,
       });
     }
   }
@@ -467,7 +506,10 @@ class AIWebhookController {
       console.error("Get stats error:", error);
       return res.status(500).json({
         success: false,
-        message: process.env.NODE_ENV === "production" ? "Lỗi hệ thống" : error.message,
+        message:
+          process.env.NODE_ENV === "production"
+            ? "Lỗi hệ thống"
+            : error.message,
       });
     }
   }

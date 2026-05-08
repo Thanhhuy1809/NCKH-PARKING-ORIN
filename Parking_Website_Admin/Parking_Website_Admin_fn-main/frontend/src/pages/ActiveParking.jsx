@@ -83,11 +83,11 @@ const ActiveParking = () => {
   const [addFormErrors, setAddFormErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Auto refresh every 30 seconds
+  // Auto refresh periodically so estimated fee updates while IN_PARKING
   useEffect(() => {
     const interval = setInterval(() => {
       refreshData();
-    }, 30000);
+    }, 10000);
 
     return () => clearInterval(interval);
   }, [refreshData]);
@@ -205,7 +205,9 @@ const ActiveParking = () => {
   const handleCheckout = async (session) => {
     // Không hiện modal thanh toán nữa vì thanh toán do App xử lý
     const plate = session.license_plate || session.plate_number || "";
-    const confirmed = window.confirm(`Xác nhận cho xe ${plate} ra khỏi bãi? (Thanh toán sẽ được xử lý trên App)`);
+    const confirmed = window.confirm(
+      `Xác nhận cho xe ${plate} ra khỏi bãi? (Thanh toán sẽ được xử lý trên App)`,
+    );
     if (!confirmed) return;
 
     try {
@@ -213,16 +215,21 @@ const ActiveParking = () => {
       const checkoutResult = await parkingService.checkoutVehicle(
         session.id || session._id,
       );
-      
+
       if (checkoutResult.success) {
         const updatedSession = checkoutResult.data;
-        
-        if (updatedSession?.auto_pay?.success || updatedSession?.status === "PAID") {
-          alert(`Xe ${plate} đã ra khỏi bãi. Tự động thanh toán ví thành công!`);
+
+        if (
+          updatedSession?.auto_pay?.success ||
+          updatedSession?.status === "PAID"
+        ) {
+          alert(
+            `Xe ${plate} đã ra khỏi bãi. Tự động thanh toán ví thành công!`,
+          );
         } else {
           alert(`Xe ${plate} đã ra khỏi bãi. Đang chờ thanh toán trên App.`);
         }
-        
+
         // Refresh lại dữ liệu, xe sẽ tự động biến mất khỏi danh sách 'Đang gửi'
         await refreshData();
       } else {
@@ -317,23 +324,25 @@ const ActiveParking = () => {
     const rawAmount = qrData?.amount || currentSession?.amount || 0;
     const amount = Math.round(parseFloat(rawAmount)); // Chuẩn hóa thành số nguyên
     const plate = currentSession.license_plate || currentSession.plate_number;
-    
+
     const input = window.prompt(
-      `Thu tiền mặt xe ${plate}\nNhập số tiền đã thu (đúng ${new Intl.NumberFormat("vi-VN").format(amount)}đ) để xác nhận:`
+      `Thu tiền mặt xe ${plate}\nNhập số tiền đã thu (đúng ${new Intl.NumberFormat("vi-VN").format(amount)}đ) để xác nhận:`,
     );
-    
+
     if (input === null) return; // bấm Cancel
-    
+
     const inputNumber = parseInt(input.replace(/\D/g, ""));
     if (inputNumber !== amount) {
-      alert(`Số tiền không khớp! Cần thu đúng ${new Intl.NumberFormat("vi-VN").format(amount)}đ.`);
+      alert(
+        `Số tiền không khớp! Cần thu đúng ${new Intl.NumberFormat("vi-VN").format(amount)}đ.`,
+      );
       return;
     }
 
     try {
       const sessionId = currentSession.id || currentSession._id;
       const result = await paymentService.confirmPayment(sessionId);
-      
+
       if (result.success) {
         stopPaymentPolling();
         stopTimer();
@@ -443,7 +452,7 @@ const ActiveParking = () => {
               value={addFormData.plate_number}
               onChange={handleAddFormChange}
               className={`input uppercase ${addFormErrors.plate_number ? "input-error" : ""}`}
-              placeholder="VD: 30A-12345"
+              placeholder="VD: 30A-12345 / 92G1-41847"
               disabled={isSubmitting}
             />
             {addFormErrors.plate_number && (
@@ -548,14 +557,18 @@ const ActiveParking = () => {
                     <span className="font-medium text-blue-700">
                       {calculateDuration(
                         currentSession?.time_in,
-                        currentSession?.time_out || new Date()
+                        currentSession?.time_out || new Date(),
                       )}
                     </span>
                   </div>
                   <div className="border-t border-green-200 pt-2 flex justify-between">
-                    <span className="font-semibold text-slate-900">Số tiền:</span>
+                    <span className="font-semibold text-slate-900">
+                      Số tiền:
+                    </span>
                     <span className="font-bold text-green-700 text-lg">
-                      {formatCurrency(qrData?.amount || currentSession?.amount || 0)}
+                      {formatCurrency(
+                        qrData?.amount || currentSession?.amount || 0,
+                      )}
                     </span>
                   </div>
                 </div>
@@ -566,14 +579,18 @@ const ActiveParking = () => {
                       exportInvoicePDF(
                         {
                           ...currentSession,
-                          time_out: currentSession?.time_out || new Date().toISOString(),
+                          time_out:
+                            currentSession?.time_out ||
+                            new Date().toISOString(),
                         },
                         {
                           ...qrData,
                           ...paidPaymentData,
-                          paid_at: paidPaymentData?.paid_at || new Date().toISOString(),
+                          paid_at:
+                            paidPaymentData?.paid_at ||
+                            new Date().toISOString(),
                           payment_method: "sepay",
-                        }
+                        },
                       )
                     }
                     className="flex-1 btn btn-primary"
@@ -588,7 +605,6 @@ const ActiveParking = () => {
                   </button>
                 </div>
               </div>
-
             ) : paymentStatus === "expired" ? (
               /* ===== TRẠNG THÁI: QUÁ THỜI GIAN ===== */
               <div className="text-center py-4">
@@ -599,7 +615,8 @@ const ActiveParking = () => {
                   Quá thời gian giao dịch!
                 </p>
                 <p className="text-slate-500 text-sm mb-6">
-                  Mã QR đã hết hạn sau 5 phút. Vui lòng tạo lại hoặc thu tiền mặt.
+                  Mã QR đã hết hạn sau 5 phút. Vui lòng tạo lại hoặc thu tiền
+                  mặt.
                 </p>
                 <div className="flex gap-3">
                   <button
@@ -627,7 +644,6 @@ const ActiveParking = () => {
                   Đánh dấu không thanh toán (nợ)
                 </button>
               </div>
-
             ) : (
               /* ===== TRẠNG THÁI: ĐANG CHỜ THANH TOÁN ===== */
               <>
@@ -663,7 +679,7 @@ const ActiveParking = () => {
                     <span className="text-blue-700 font-medium">
                       {calculateDuration(
                         currentSession?.time_in,
-                        currentSession?.time_out || new Date()
+                        currentSession?.time_out || new Date(),
                       )}
                     </span>
                   </div>
@@ -690,8 +706,8 @@ const ActiveParking = () => {
                           timeLeft <= 60
                             ? "text-red-600"
                             : timeLeft <= 120
-                            ? "text-orange-500"
-                            : "text-green-600"
+                              ? "text-orange-500"
+                              : "text-green-600"
                         }`}
                       >
                         {String(Math.floor(timeLeft / 60)).padStart(2, "0")}:
@@ -704,8 +720,8 @@ const ActiveParking = () => {
                           timeLeft <= 60
                             ? "bg-red-500"
                             : timeLeft <= 120
-                            ? "bg-orange-400"
-                            : "bg-green-500"
+                              ? "bg-orange-400"
+                              : "bg-green-500"
                         }`}
                         style={{
                           width: `${(timeLeft / PAYMENT_TIMEOUT_SECONDS) * 100}%`,
@@ -722,10 +738,7 @@ const ActiveParking = () => {
                       Đang tạo mã QR...
                     </div>
                   ) : (
-                    <QRDisplay
-                      url={qrData?.qr_code_url}
-                      size={280}
-                    />
+                    <QRDisplay url={qrData?.qr_code_url} size={280} />
                   )}
                 </div>
 

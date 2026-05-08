@@ -73,38 +73,58 @@ const computeReservationEndTime = (row) => {
 
 const closeExpiredReservations = async () => {
   const activeRows = await ParkingReservation.findAll({
-    attributes: ["id", "arrival_time", "duration_hours"],
+    attributes: ["id", "status", "arrival_time", "duration_hours"],
     where: { status: { [Op.in]: ACTIVE_STATUSES } },
   });
 
   if (!activeRows.length) return 0;
 
   const now = new Date();
-  const expiredIds = [];
+  const expiredActiveIds = [];   // đã thanh toán → completed
+  const expiredUpcomingIds = []; // chưa thanh toán → cancelled
 
   for (const row of activeRows) {
     const endAt = computeReservationEndTime(row);
     if (endAt && endAt < now) {
-      expiredIds.push(row.id);
+      if (row.status === "active") {
+        expiredActiveIds.push(row.id);
+      } else {
+        expiredUpcomingIds.push(row.id);
+      }
     }
   }
 
-  if (!expiredIds.length) return 0;
+  let totalClosed = 0;
 
-  await ParkingReservation.update(
-    {
-      status: "cancelled",
-      updated_at: new Date(),
-    },
-    {
-      where: {
-        id: { [Op.in]: expiredIds },
-        status: { [Op.in]: ACTIVE_STATUSES },
+  // Reservation đã TT (active) hết hạn → completed (hoàn tất bình thường)
+  if (expiredActiveIds.length) {
+    await ParkingReservation.update(
+      { status: "completed", updated_at: new Date() },
+      {
+        where: {
+          id: { [Op.in]: expiredActiveIds },
+          status: "active",
+        },
       },
-    },
-  );
+    );
+    totalClosed += expiredActiveIds.length;
+  }
 
-  return expiredIds.length;
+  // Reservation chưa TT (upcoming) hết hạn → cancelled
+  if (expiredUpcomingIds.length) {
+    await ParkingReservation.update(
+      { status: "cancelled", updated_at: new Date() },
+      {
+        where: {
+          id: { [Op.in]: expiredUpcomingIds },
+          status: "upcoming",
+        },
+      },
+    );
+    totalClosed += expiredUpcomingIds.length;
+  }
+
+  return totalClosed;
 };
 
 const getOrCreateCapacityConfig = async () => {
@@ -267,8 +287,10 @@ class ReservationController {
         return errorResponse(res, "Thời gian đến không hợp lệ", 400);
       }
 
-      const normalizedReservationType =
-        (reservation_type || "hourly").toString().trim().toLowerCase();
+      const normalizedReservationType = (reservation_type || "hourly")
+        .toString()
+        .trim()
+        .toLowerCase();
       if (!ALLOWED_RESERVATION_TYPES.has(normalizedReservationType)) {
         return errorResponse(res, "Loại gói đặt chỗ không hợp lệ", 400);
       }
@@ -423,6 +445,37 @@ class ReservationController {
 
           if (deductResult.success) {
             await reservation.update({ status: "active" });
+
+            // Lưu record payment để đồng bộ báo cáo + trừ prepaid khi xe ra.
+            // (payment_method enum chưa có "wallet" nên dùng "cash" + metadata)
+            try {
+              const ReservationPayment = require("../models/ReservationPayment.model");
+              const nowTs = Date.now();
+              const rand = crypto
+                .randomInt(0, 1000)
+                .toString()
+                .padStart(3, "0");
+              const paymentCode = `RESVW${reservation.id}T${nowTs}${rand}`;
+
+              await ReservationPayment.create({
+                reservation_id: reservation.id,
+                payment_code: paymentCode,
+                amount: fee,
+                status: "paid",
+                payment_method: "cash",
+                paid_at: new Date(),
+                metadata: {
+                  source: "wallet",
+                  user_id: req.user.userId,
+                },
+              });
+            } catch (walletPaymentErr) {
+              console.error(
+                "[Reservation] Wallet payment record error:",
+                walletPaymentErr.message,
+              );
+            }
+
             payment = {
               status: "paid",
               amount: fee,
@@ -566,20 +619,26 @@ class ReservationController {
 
       const reservation = await ParkingReservation.findByPk(id);
       if (!reservation || reservation.status !== "active") {
-        return errorResponse(res, "Không tìm thấy phiên đặt chỗ hoặc đã kết thúc", 404);
+        return errorResponse(
+          res,
+          "Không tìm thấy phiên đặt chỗ hoặc đã kết thúc",
+          404,
+        );
       }
 
       // Giả định giá theo giờ là 10.000 VNĐ
       const PRICE_PER_HOUR = 10000;
-      const extraFee = Number(reservation.penalty_fee) + (extra_hours * PRICE_PER_HOUR);
+      const extraFee =
+        Number(reservation.penalty_fee) + extra_hours * PRICE_PER_HOUR;
 
       // Cập nhật reservation
-      const oldDuration = reservation.duration_hours === -1 ? 24 : reservation.duration_hours;
+      const oldDuration =
+        reservation.duration_hours === -1 ? 24 : reservation.duration_hours;
       reservation.duration_hours = oldDuration + extra_hours;
       reservation.is_overtime = false;
       reservation.penalty_fee = 0;
       reservation.estimated_fee = Number(reservation.estimated_fee) + extraFee;
-      
+
       await reservation.save();
 
       // Trong thực tế sẽ tạo 1 record payment cho phần extraFee này.

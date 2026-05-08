@@ -16,7 +16,7 @@ const ParkingSession = sequelize.define(
     },
 
     vehicle_type: {
-      type: DataTypes.ENUM("car", "motorcycle", "truck", "bus", "other"),
+      type: DataTypes.ENUM("car", "motorcycle", "motorbike", "truck", "bus", "other"),
       allowNull: false,
       defaultValue: "car",
     },

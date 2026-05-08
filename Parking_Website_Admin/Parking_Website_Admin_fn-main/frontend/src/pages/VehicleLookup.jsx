@@ -34,7 +34,13 @@ const statusBadge = (status) => {
 };
 
 const vehicleTypeLabel = (t) => {
-  const map = { car: "Ô tô", motorcycle: "Xe máy", motorbike: "Xe máy", truck: "Xe tải", bus: "Xe buýt" };
+  const map = {
+    car: "Ô tô",
+    motorcycle: "Xe máy",
+    motorbike: "Xe máy",
+    truck: "Xe tải",
+    bus: "Xe buýt",
+  };
   return map[t] || t || "—";
 };
 
@@ -54,7 +60,9 @@ const VehicleLookup = () => {
 
     try {
       const { apiHelper } = await import("@/services/api");
-      const response = await apiHelper.get(`/admin/vehicle-lookup/${encodeURIComponent(plate)}`);
+      const response = await apiHelper.get(
+        `/admin/vehicle-lookup/${encodeURIComponent(plate)}`,
+      );
       const data = response?.data?.data || response?.data;
       setResult(data);
     } catch (err) {
@@ -73,9 +81,12 @@ const VehicleLookup = () => {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">🔍 Tra cứu biển số xe</h1>
+        <h1 className="text-2xl font-bold text-slate-900">
+          Tra cứu biển số xe
+        </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Nhập biển số để xem thông tin chủ xe, danh sách xe đăng ký và lịch sử đỗ xe
+          Nhập biển số để xem thông tin chủ xe, danh sách xe đăng ký và lịch sử
+          đỗ xe
         </p>
       </div>
 
@@ -101,8 +112,20 @@ const VehicleLookup = () => {
           {loading ? (
             <span className="flex items-center gap-2">
               <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                <circle
+                  className="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                  fill="none"
+                />
+                <path
+                  className="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                />
               </svg>
               Đang tìm...
             </span>
@@ -115,7 +138,7 @@ const VehicleLookup = () => {
       {/* Error */}
       {error && (
         <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-red-700">
-          ⚠️ {error}
+          {error}
         </div>
       )}
 
@@ -126,11 +149,17 @@ const VehicleLookup = () => {
           {!result.registered && (
             <div className="glass-card rounded-xl p-6 border-l-4 border-yellow-400">
               <div className="flex items-center gap-3 mb-2">
-                <span className="text-3xl">⚠️</span>
                 <div>
-                  <h2 className="text-lg font-bold text-slate-800">Biển số chưa đăng ký</h2>
+                  <h2 className="text-lg font-bold text-slate-800">
+                    Biển số chưa đăng ký
+                  </h2>
                   <p className="text-sm text-slate-500">
-                    Biển số <span className="font-mono font-bold text-slate-700">{result.license_plate}</span> chưa được đăng ký thông tin trên hệ thống. Đây có thể là khách vãng lai.
+                    Biển số{" "}
+                    <span className="font-mono font-bold text-slate-700">
+                      {result.license_plate}
+                    </span>{" "}
+                    chưa được đăng ký thông tin trên hệ thống. Đây có thể là
+                    khách vãng lai.
                   </p>
                 </div>
               </div>
@@ -142,38 +171,59 @@ const VehicleLookup = () => {
             <>
               <div className="glass-card rounded-xl p-6 border-l-4 border-green-400">
                 <div className="flex items-center gap-3 mb-4">
-                  <span className="text-3xl">✅</span>
                   <div>
-                    <h2 className="text-lg font-bold text-slate-800">Thông tin chủ xe</h2>
+                    <h2 className="text-lg font-bold text-slate-800">
+                      Thông tin chủ xe
+                    </h2>
                     <p className="text-sm text-slate-500">{result.message}</p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <InfoCard label="Họ tên" value={result.user.full_name} icon="👤" />
-                  <InfoCard label="Số điện thoại" value={result.user.phone} icon="📞" />
-                  <InfoCard label="Email" value={result.user.email || "Chưa cập nhật"} icon="✉️" />
+                  <InfoCard label="Họ tên" value={result.user.full_name} />
+                  <InfoCard label="Số điện thoại" value={result.user.phone} />
+                  <InfoCard
+                    label="Email"
+                    value={result.user.email || "Chưa cập nhật"}
+                  />
                   <InfoCard
                     label="Số dư ví"
                     value={formatCurrency(result.user.balance)}
-                    icon="💰"
-                    valueClass={result.user.balance > 0 ? "text-green-600" : "text-slate-600"}
+                    valueClass={
+                      result.user.balance > 0
+                        ? "text-green-600"
+                        : "text-slate-600"
+                    }
                   />
                   <InfoCard
                     label="Thanh toán tự động"
-                    value={result.user.auto_pay_enabled ? "✅ Đã bật" : "❌ Chưa bật"}
-                    icon="⚡"
+                    value={result.user.auto_pay_enabled ? "Đã bật" : "Chưa bật"}
                   />
-                  <InfoCard label="Ngày đăng ký" value={formatDate(result.user.created_at)} icon="📅" />
+                  <InfoCard
+                    label="Ngày đăng ký"
+                    value={formatDate(result.user.created_at)}
+                  />
                 </div>
               </div>
 
               {/* Summary stats */}
               {result.summary && (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <StatCard label="Tổng lượt gửi" value={result.summary.total_sessions} color="blue" />
-                  <StatCard label="Đang gửi" value={result.summary.currently_parking} color="cyan" />
-                  <StatCard label="Tổng đã TT" value={formatCurrency(result.summary.total_paid)} color="green" />
+                  <StatCard
+                    label="Tổng lượt gửi"
+                    value={result.summary.total_sessions}
+                    color="blue"
+                  />
+                  <StatCard
+                    label="Đang gửi"
+                    value={result.summary.currently_parking}
+                    color="cyan"
+                  />
+                  <StatCard
+                    label="Tổng đã TT"
+                    value={formatCurrency(result.summary.total_paid)}
+                    color="green"
+                  />
                   <StatCard
                     label="Tổng nợ"
                     value={formatCurrency(result.summary.total_debt)}
@@ -185,13 +235,16 @@ const VehicleLookup = () => {
               {/* User's vehicles */}
               {result.vehicles?.length > 0 && (
                 <div className="glass-card rounded-xl p-6">
-                  <h3 className="text-lg font-bold text-slate-800 mb-4">🚗 Biển số đã đăng ký ({result.vehicles.length})</h3>
+                  <h3 className="text-lg font-bold text-slate-800 mb-4">
+                    Biển số đã đăng ký ({result.vehicles.length})
+                  </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     {result.vehicles.map((v) => (
                       <div
                         key={v.id}
                         className={`flex items-center gap-3 p-3 rounded-lg border transition-all hover:shadow-md cursor-pointer ${
-                          v.license_plate.replace(/[^A-Z0-9]/g, "") === query.replace(/[^A-Z0-9]/g, "")
+                          v.license_plate.replace(/[^A-Z0-9]/g, "") ===
+                          query.replace(/[^A-Z0-9]/g, "")
                             ? "border-blue-400 bg-blue-50"
                             : "border-slate-200 bg-white"
                         }`}
@@ -199,13 +252,16 @@ const VehicleLookup = () => {
                           setQuery(v.license_plate);
                           // Auto-search
                           setTimeout(() => {
-                            document.getElementById("vehicle-lookup-btn")?.click();
+                            document
+                              .getElementById("vehicle-lookup-btn")
+                              ?.click();
                           }, 100);
                         }}
                       >
-                        <span className="text-2xl">{v.vehicle_type === "car" ? "🚗" : v.vehicle_type === "truck" ? "🚛" : "🏍️"}</span>
                         <div>
-                          <div className="font-mono font-bold text-slate-800">{v.license_plate}</div>
+                          <div className="font-mono font-bold text-slate-800">
+                            {v.license_plate}
+                          </div>
                           <div className="text-xs text-slate-500">
                             {vehicleTypeLabel(v.vehicle_type)}
                             {v.is_default && " • Mặc định"}
@@ -223,35 +279,64 @@ const VehicleLookup = () => {
           {result.session_history?.length > 0 && (
             <div className="glass-card rounded-xl p-6">
               <h3 className="text-lg font-bold text-slate-800 mb-4">
-                📋 Lịch sử đỗ xe ({result.session_history.length})
+                Lịch sử đỗ xe ({result.session_history.length})
               </h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200">
                       <th className="text-left py-2 px-3 text-slate-600">#</th>
-                      <th className="text-left py-2 px-3 text-slate-600">Biển số</th>
-                      <th className="text-left py-2 px-3 text-slate-600">Loại xe</th>
-                      <th className="text-left py-2 px-3 text-slate-600">Thời gian vào</th>
-                      <th className="text-left py-2 px-3 text-slate-600">Thời gian ra</th>
-                      <th className="text-left py-2 px-3 text-slate-600">Số tiền</th>
-                      <th className="text-left py-2 px-3 text-slate-600">Trạng thái</th>
-                      <th className="text-left py-2 px-3 text-slate-600">Nguồn</th>
+                      <th className="text-left py-2 px-3 text-slate-600">
+                        Biển số
+                      </th>
+                      <th className="text-left py-2 px-3 text-slate-600">
+                        Loại xe
+                      </th>
+                      <th className="text-left py-2 px-3 text-slate-600">
+                        Thời gian vào
+                      </th>
+                      <th className="text-left py-2 px-3 text-slate-600">
+                        Thời gian ra
+                      </th>
+                      <th className="text-left py-2 px-3 text-slate-600">
+                        Số tiền
+                      </th>
+                      <th className="text-left py-2 px-3 text-slate-600">
+                        Trạng thái
+                      </th>
+                      <th className="text-left py-2 px-3 text-slate-600">
+                        Nguồn
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {result.session_history.map((s, idx) => (
-                      <tr key={s.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
+                      <tr
+                        key={s.id}
+                        className="border-b border-slate-100 hover:bg-slate-50 transition-colors"
+                      >
                         <td className="py-2 px-3 text-slate-500">{idx + 1}</td>
-                        <td className="py-2 px-3 font-mono font-semibold text-slate-800">{s.license_plate}</td>
-                        <td className="py-2 px-3">{vehicleTypeLabel(s.vehicle_type)}</td>
-                        <td className="py-2 px-3 text-slate-600">{formatDate(s.time_in)}</td>
-                        <td className="py-2 px-3 text-slate-600">{formatDate(s.time_out)}</td>
-                        <td className="py-2 px-3 font-semibold">{formatCurrency(s.amount)}</td>
+                        <td className="py-2 px-3 font-mono font-semibold text-slate-800">
+                          {s.license_plate}
+                        </td>
+                        <td className="py-2 px-3">
+                          {vehicleTypeLabel(s.vehicle_type)}
+                        </td>
+                        <td className="py-2 px-3 text-slate-600">
+                          {formatDate(s.time_in)}
+                        </td>
+                        <td className="py-2 px-3 text-slate-600">
+                          {formatDate(s.time_out)}
+                        </td>
+                        <td className="py-2 px-3 font-semibold">
+                          {formatCurrency(s.amount)}
+                        </td>
                         <td className="py-2 px-3">{statusBadge(s.status)}</td>
                         <td className="py-2 px-3">
-                          <span className={`text-xs px-2 py-0.5 rounded ${s.source === "ai_camera" ? "bg-purple-100 text-purple-700" : "bg-slate-100 text-slate-600"}`}>
-                            {s.source === "ai_camera" ? "🤖 AI" : "✋ Thủ công"}
+                          <span
+                            className={`text-xs px-2 py-0.5 rounded ${s.source === "ai_camera" ? "bg-purple-100 text-purple-700" : "bg-slate-100 text-slate-600"}`}
+                          >
+                            {s.source === "ai_camera" ? " AI" : "Thủ công"}
                           </span>
                         </td>
                       </tr>
@@ -263,22 +348,27 @@ const VehicleLookup = () => {
           )}
 
           {/* No history for unregistered */}
-          {!result.registered && (!result.session_history || result.session_history.length === 0) && (
-            <div className="glass-card rounded-xl p-8 text-center">
-              <span className="text-5xl block mb-3">🔎</span>
-              <p className="text-slate-500">Không tìm thấy lịch sử đỗ xe cho biển số này</p>
-            </div>
-          )}
+          {!result.registered &&
+            (!result.session_history ||
+              result.session_history.length === 0) && (
+              <div className="glass-card rounded-xl p-8 text-center">
+                <p className="text-slate-500">
+                  Không tìm thấy lịch sử đỗ xe cho biển số này
+                </p>
+              </div>
+            )}
         </div>
       )}
 
       {/* Empty state */}
       {!result && !loading && !error && (
         <div className="glass-card rounded-xl p-12 text-center">
-          <span className="text-6xl block mb-4">🅿️</span>
-          <h2 className="text-xl font-bold text-slate-700 mb-2">Tra cứu thông tin biển số xe</h2>
+          <h2 className="text-xl font-bold text-slate-700 mb-2">
+            Tra cứu thông tin biển số xe
+          </h2>
           <p className="text-slate-500 max-w-md mx-auto">
-            Nhập biển số vào ô tìm kiếm phía trên để xem thông tin chủ xe, danh sách biển số đã đăng ký và toàn bộ lịch sử đỗ xe.
+            Nhập biển số vào ô tìm kiếm phía trên để xem thông tin chủ xe, danh
+            sách biển số đã đăng ký và toàn bộ lịch sử đỗ xe.
           </p>
         </div>
       )}
@@ -287,13 +377,10 @@ const VehicleLookup = () => {
 };
 
 /* Mini components */
-const InfoCard = ({ label, value, icon, valueClass = "text-slate-800" }) => (
-  <div className="flex items-center gap-3 p-3 bg-white rounded-lg border border-slate-100">
-    <span className="text-xl">{icon}</span>
-    <div className="min-w-0">
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className={`font-semibold truncate ${valueClass}`}>{value}</div>
-    </div>
+const InfoCard = ({ label, value, valueClass = "text-slate-800" }) => (
+  <div className="p-3 bg-white rounded-lg border border-slate-100">
+    <div className="text-xs text-slate-500">{label}</div>
+    <div className={`font-semibold truncate ${valueClass}`}>{value}</div>
   </div>
 );
 
@@ -305,7 +392,9 @@ const StatCard = ({ label, value, color }) => {
     red: "from-red-500 to-red-600",
   };
   return (
-    <div className={`bg-gradient-to-br ${colorMap[color] || colorMap.blue} rounded-xl p-4 text-white shadow-md`}>
+    <div
+      className={`bg-gradient-to-br ${colorMap[color] || colorMap.blue} rounded-xl p-4 text-white shadow-md`}
+    >
       <div className="text-sm opacity-90">{label}</div>
       <div className="text-2xl font-bold mt-1">{value}</div>
     </div>

@@ -7,6 +7,7 @@ const ParkingSession = require("../models/ParkingSession.model");
 const OtpCode = require("../models/OtpCode.model");
 const { successResponse, errorResponse } = require("../utils/response");
 const { JWT_SECRET, JWT_EXPIRES_IN } = require("../config/auth");
+const { calculateFeeByTime } = require("../utils/feeCalculator");
 
 const normalizeVietnamPhone = (input) => {
   const digits = (input ?? "").toString().replace(/\D/g, "");
@@ -723,8 +724,18 @@ class AuthController {
         limit,
       });
 
+      const now = new Date();
+
       const mappedSessions = sessions.map((row) => {
         const data = row.toJSON ? row.toJSON() : { ...row };
+
+        if (data?.status === "IN_PARKING" && data?.time_in) {
+          const fee = calculateFeeByTime(data.vehicle_type, data.time_in, now);
+          data.estimated_amount = fee.amount;
+          data.estimated_minutes = fee.minutes;
+          data.amount = fee.amount;
+        }
+
         const compact = compactPlate(data.license_plate);
         const display = displayPlateByCompact.get(compact);
         if (display) data.license_plate = display;
@@ -743,12 +754,17 @@ class AuthController {
    */
   static async getMyStats(req, res, next) {
     try {
-      const userId = req.user.userId;
-      const user = await User.findByPk(userId, {
-        include: [{ model: UserVehicle, as: "vehicles" }],
+      const userId = requireUserId(req);
+      if (!userId) {
+        return errorResponse(res, "Vui lòng đăng nhập", 401);
+      }
+
+      const vehicles = await UserVehicle.findAll({
+        where: { user_id: userId },
+        attributes: ["license_plate"],
       });
 
-      if (!user || !user.vehicles || user.vehicles.length === 0) {
+      if (!vehicles.length) {
         return successResponse(res, {
           total_sessions: 0,
           total_paid: 0,
@@ -756,22 +772,34 @@ class AuthController {
         });
       }
 
-      // Lấy tất cả biển số của user
-      const plates = user.vehicles.map((v) =>
-        (v.license_plate || "").replace(/[\s.-]/g, "").toUpperCase(),
-      );
+      // Tạo tất cả variant biển số (giống listMySessions)
+      const queryPlates = new Set();
+      for (const v of vehicles) {
+        for (const variant of plateVariants(v.license_plate)) {
+          queryPlates.add(variant);
+        }
+      }
+
+      const plateList = Array.from(queryPlates);
+      if (!plateList.length) {
+        return successResponse(res, {
+          total_sessions: 0,
+          total_paid: 0,
+          currently_parking: 0,
+        });
+      }
 
       // Đếm sessions liên quan
       const allSessions = await ParkingSession.findAll({
-        attributes: ["status", "payment_status", "license_plate"],
+        attributes: ["status", "payment_status"],
         where: {
-          license_plate: { [Op.in]: plates },
+          license_plate: { [Op.in]: plateList },
         },
       });
 
       const totalSessions = allSessions.length;
       const totalPaid = allSessions.filter(
-        (s) => s.payment_status === "paid" || s.status === "COMPLETED",
+        (s) => s.payment_status === "paid" || s.status === "PAID",
       ).length;
       const currentlyParking = allSessions.filter(
         (s) => s.status === "IN_PARKING",

@@ -440,7 +440,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     try {
-      final response = await _parkingService.payAllDebts(licensePlate: _selectedPlateLabel);
+      final response = await _parkingService.payAllDebts(
+        licensePlate: _selectedPlateLabel,
+      );
       if (!mounted) return;
       Navigator.pop(context); // close loading
 
@@ -706,7 +708,9 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 
       try {
-        final response = await _parkingService.payAllDebts(licensePlate: _selectedPlateLabel);
+        final response = await _parkingService.payAllDebts(
+          licensePlate: _selectedPlateLabel,
+        );
         if (!mounted) return;
         Navigator.pop(context);
 
